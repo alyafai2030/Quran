@@ -14,6 +14,7 @@ import { useMadinahPageFont } from '../data/madinahFontLoader';
 import {
   DAR_MARIFAH_LEGEND_ITEMS,
   DAR_MARIFAH_RULES,
+  normalizeUthmaniGlyphs,
   parseTajweedText,
   TAJWEED_LEGEND_ITEMS,
   TAJWEED_RULES,
@@ -731,7 +732,7 @@ export const MushafPageView: React.FC<MushafPageViewProps> = ({
                           </span>
                         );
                       })
-                    : cleanText}
+                    : normalizeUthmaniGlyphs(cleanText)}
                   <button
                     type="button"
                     onClick={(e) => {

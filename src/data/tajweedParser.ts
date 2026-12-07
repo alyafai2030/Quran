@@ -76,18 +76,29 @@ export const DAR_MARIFAH_LEGEND_ITEMS: Array<{
   { code: 'h', title: 'الرمادي: ما لا يُلفظ والإدغام بلا غنة', lightColor: '#6b7280', darkColor: '#9ca3af' },
 ];
 
-const COMBINING_MARK_RE = /[\u064B-\u065F\u0670\u06D6-\u06ED]/;
-const LEADING_MARKS_RE = /^([\u064B-\u065F\u0670\u06D6-\u06ED]+)/;
-const TRAILING_BASE_CLUSTER_RE = /([^\u064B-\u065F\u0670\u06D6-\u06ED][\u064B-\u065F\u0670\u06D6-\u06ED]*)$/;
+const COMBINING_MARK_RE = /[\u064B-\u065F\u0670\u06D6-\u06DC\u06E0-\u06E4\u06E7\u06E8\u06EA-\u06ED]/;
+const LEADING_MARKS_RE = /^([\u064B-\u065F\u0670\u06D6-\u06DC\u06E0-\u06E4\u06E7\u06E8\u06EA-\u06ED]+)/;
+const TRAILING_BASE_CLUSTER_RE = /([^\u064B-\u065F\u0670\u06D6-\u06DC\u06E0-\u06E4\u06E7\u06E8\u06EA-\u06ED][\u064B-\u065F\u0670\u06D6-\u06DC\u06E0-\u06E4\u06E7\u06E8\u06EA-\u06ED]*)$/;
 
-function normalizeTajweedUnicode(raw: string): string {
+/**
+ * Normalizes Quranic Unicode codepoints so they render cleanly in KFGQPC UthmanicHafs1Ver18
+ * without triggering dotted-circle (◌⚫) placeholder glyphs.
+ */
+export function normalizeUthmaniGlyphs(raw: string): string {
   return raw
+    // Strip BOM if present
+    .replace(/\uFEFF/g, '')
     // alquran.cloud tajweed uses U+0672 (ٲ) for superscript alef; UthmanicHafs uses U+0670 (ٰ)
     .replace(/\u0672/g, '\u0670')
-    // Remove tatweel before superscript alef (ـٰ -> ٰ) so UthmanicHafs attaches dagger alef cleanly without dotted circles
+    // Remove tatweel before superscript alef (ـٰ -> ٰ) so UthmanicHafs attaches dagger alef cleanly
     .replace(/\u0640(?=\u0670)/g, '')
     // Convert dotless-beh + dagger alef (ٮٰ) to alif-maqsura + dagger alef (ىٰ) matching Uthmani script
-    .replace(/\u066E(?=\u0670)/g, '\u0649');
+    .replace(/\u066E(?=\u0670)/g, '\u0649')
+    // UthmanicHafs1Ver18 renders U+06DF (۟), U+06EB (۫), and U+06E3 (ۣ) as ◌⚫ placeholder glyphs;
+    // map them to their supported UthmanicHafs1Ver18 mark equivalents.
+    .replace(/\u06DF/g, '\u06E0')
+    .replace(/\u06EB/g, '\u06EC')
+    .replace(/\u06E3/g, '\u06DC');
 }
 
 /**
@@ -99,6 +110,9 @@ function normalizeTajweedUnicode(raw: string): string {
 export function parseTajweedText(input: string): TajweedSegment[] {
   if (!input) return [];
 
+  // Fix occasional malformed source tags like `[ٮٰ]` (32:3) missing the rule code `n` (without touching `[n[ٮٰ]`)
+  const sanitizedInput = input.replace(/(^|[^a-z0-9:])\[(\u066E[\u0670\u0672])\]/g, '$1[n[$2]');
+
   const rawSegments: TajweedSegment[] = [];
   const ruleStack: Array<string | null> = [null];
   let buffer = '';
@@ -106,7 +120,7 @@ export function parseTajweedText(input: string): TajweedSegment[] {
 
   const flushRaw = () => {
     if (buffer.length > 0) {
-      const normalized = normalizeTajweedUnicode(buffer);
+      const normalized = normalizeUthmaniGlyphs(buffer);
       if (normalized.length > 0) {
         rawSegments.push({
           text: normalized,
@@ -117,11 +131,11 @@ export function parseTajweedText(input: string): TajweedSegment[] {
     }
   };
 
-  while (i < input.length) {
-    const ch = input[i];
+  while (i < sanitizedInput.length) {
+    const ch = sanitizedInput[i];
 
     if (ch === '[') {
-      const slice = input.slice(i);
+      const slice = sanitizedInput.slice(i);
       const match = slice.match(/^\[([a-z]+)(?::\d+)?\[/);
       if (match) {
         flushRaw();

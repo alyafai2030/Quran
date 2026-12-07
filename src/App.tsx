@@ -5,6 +5,7 @@ import {
   BookmarkCheck,
   ChevronsDown,
   Play,
+  Search,
   Settings,
   X,
 } from 'lucide-react';
@@ -863,7 +864,7 @@ export default function App() {
     (ayah: AyahItem, clientX: number, clientY: number) => {
       setSelectedAyah(ayah);
       const menuWidth = 276;
-      const menuHeight = 342;
+      const menuHeight = 390;
       const x = clientX > 0 ? clientX : window.innerWidth / 2;
       const y = clientY > 0 ? clientY : window.innerHeight / 2;
 
@@ -1724,6 +1725,24 @@ export default function App() {
               >
                 <Play className="w-4 h-4 shrink-0" />
                 <span>الاستماع للآية</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setAyahSaveMenu(null);
+                  setSearchInitialQuery('');
+                  setSearchOpen(true);
+                }}
+                className="tv-focusable w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-medium cursor-pointer text-right"
+                style={{
+                  backgroundColor: 'var(--bg-elevated)',
+                  color: 'var(--text-primary)',
+                  border: '1px solid var(--border-hairline)',
+                }}
+              >
+                <Search className="w-4 h-4 shrink-0" />
+                <span>البحث</span>
               </button>
 
               <button
