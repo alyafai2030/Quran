@@ -262,14 +262,20 @@ export const ScreenQuickOptions: React.FC<ScreenQuickOptionsProps> = ({
             className="tv-focusable inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer"
             style={{
               backgroundColor:
-                mushafMode === 'tajweed' ? 'var(--accent)' : 'var(--bg-surface)',
+                mushafMode !== 'classic' ? 'var(--accent)' : 'var(--bg-surface)',
               color:
-                mushafMode === 'tajweed' ? 'var(--accent-fg)' : 'var(--text-primary)',
+                mushafMode !== 'classic' ? 'var(--accent-fg)' : 'var(--text-primary)',
               border: '1px solid var(--border-hairline)',
             }}
           >
             <Palette className="w-3.5 h-3.5" />
-            <span>{mushafMode === 'tajweed' ? 'مصحف التجويد الملون' : 'المصحف العادي'}</span>
+            <span>
+              {mushafMode === 'dar-marifah'
+                ? 'تجويد دار المعرفة'
+                : mushafMode === 'tajweed'
+                ? 'مصحف التجويد الملون'
+                : 'المصحف العادي'}
+            </span>
           </button>
 
           <button

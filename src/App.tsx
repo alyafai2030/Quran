@@ -67,32 +67,53 @@ function readStorage<T>(key: string, fallback: T): T {
   try {
     const raw = localStorage.getItem(key);
     if (!raw) return fallback;
-    return JSON.parse(raw) as T;
+    const parsed = JSON.parse(raw) as unknown;
+    if (parsed === null || parsed === undefined) return fallback;
+    if (Array.isArray(fallback) && !Array.isArray(parsed)) return fallback;
+    if (typeof fallback === 'number' && (typeof parsed !== 'number' || !Number.isFinite(parsed))) {
+      return fallback;
+    }
+    if (typeof fallback === 'string' && typeof parsed !== 'string') return fallback;
+    return parsed as T;
   } catch {
     return fallback;
   }
 }
 
+function writeStorage(key: string, value: unknown): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Ignore storage quota or private-mode access errors
+  }
+}
+
 export default function App() {
   // Persisted Reader Preferences
-  const [theme, setTheme] = useState<ThemeId>(() => readStorage(STORAGE_KEYS.theme, 'parchment'));
-  const [mushafMode, setMushafMode] = useState<MushafMode>(() =>
-    readStorage(STORAGE_KEYS.mushafMode, 'classic')
-  );
+  const [theme, setTheme] = useState<ThemeId>(() => {
+    const saved = readStorage<string>(STORAGE_KEYS.theme, 'parchment');
+    return THEME_OPTIONS.some((t) => t.id === saved) ? (saved as ThemeId) : 'parchment';
+  });
+  const [mushafMode, setMushafMode] = useState<MushafMode>(() => {
+    const saved = readStorage<string>(STORAGE_KEYS.mushafMode, 'classic');
+    return saved === 'tajweed' || saved === 'dar-marifah' ? saved : 'classic';
+  });
   const [numeralStyle, setNumeralStyle] = useState<NumeralStyle>(() =>
-    readStorage(STORAGE_KEYS.numeralStyle, 'arabic')
+    readStorage<string>(STORAGE_KEYS.numeralStyle, 'arabic') === 'english' ? 'english' : 'arabic'
   );
-  const [frameStyle, setFrameStyle] = useState<FrameStyle>(() =>
-    readStorage(STORAGE_KEYS.frameStyle, 'ornate')
-  );
+  const [frameStyle, setFrameStyle] = useState<FrameStyle>(() => {
+    const saved = readStorage<string>(STORAGE_KEYS.frameStyle, 'ornate');
+    return saved === 'none' || saved === 'classic' || saved === 'ornate' ? saved : 'ornate';
+  });
   const [frameColor, setFrameColor] = useState<FrameColorId>(() =>
     readStorage(STORAGE_KEYS.frameColor, 'emerald')
   );
-  const [fontSize, setFontSize] = useState<number>(() =>
-    readStorage(STORAGE_KEYS.fontSize, 26)
-  );
+  const [fontSize, setFontSize] = useState<number>(() => {
+    const saved = readStorage<number>(STORAGE_KEYS.fontSize, 26);
+    return Math.max(18, Math.min(48, Math.round(saved) || 26));
+  });
   const [spreadMode, setSpreadMode] = useState<SpreadMode>(() =>
-    readStorage(STORAGE_KEYS.spreadMode, 1)
+    readStorage<number>(STORAGE_KEYS.spreadMode, 1) === 2 ? 2 : 1
   );
   const [scrollSpeed, setScrollSpeed] = useState<ScrollSpeed>(() => {
     const saved = readStorage(STORAGE_KEYS.scrollSpeed, 4);
@@ -104,12 +125,14 @@ export default function App() {
   const [tafsirEdition, setTafsirEdition] = useState<string>(() =>
     readStorage(STORAGE_KEYS.tafsirEdition, 'ar.muyassar')
   );
-  const [currentPage, setCurrentPage] = useState<number>(() =>
-    readStorage(STORAGE_KEYS.currentPage, 1)
-  );
-  const [anchorPage, setAnchorPage] = useState<number>(() =>
-    readStorage(STORAGE_KEYS.currentPage, 1)
-  );
+  const [currentPage, setCurrentPage] = useState<number>(() => {
+    const saved = readStorage(STORAGE_KEYS.currentPage, 1);
+    return Math.max(1, Math.min(604, Math.round(saved) || 1));
+  });
+  const [anchorPage, setAnchorPage] = useState<number>(() => {
+    const saved = readStorage(STORAGE_KEYS.currentPage, 1);
+    return Math.max(1, Math.min(604, Math.round(saved) || 1));
+  });
   const [stoppingPoint, setStoppingPoint] = useState<StoppingPoint | null>(() =>
     readStorage(STORAGE_KEYS.stoppingPoint, null)
   );
@@ -201,7 +224,7 @@ export default function App() {
     } else {
       root.classList.remove('dark');
     }
-    localStorage.setItem(STORAGE_KEYS.theme, JSON.stringify(theme));
+    writeStorage(STORAGE_KEYS.theme, theme);
     const themeMeta = document.querySelector('meta[name="theme-color"]');
     if (themeMeta && themeOpt) {
       themeMeta.setAttribute('content', themeOpt.swatchBg);
@@ -218,51 +241,51 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.fontSize, JSON.stringify(fontSize));
+    writeStorage(STORAGE_KEYS.fontSize, fontSize);
   }, [fontSize]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.mushafMode, JSON.stringify(mushafMode));
+    writeStorage(STORAGE_KEYS.mushafMode, mushafMode);
   }, [mushafMode]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.numeralStyle, JSON.stringify(numeralStyle));
+    writeStorage(STORAGE_KEYS.numeralStyle, numeralStyle);
   }, [numeralStyle]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.frameStyle, JSON.stringify(frameStyle));
+    writeStorage(STORAGE_KEYS.frameStyle, frameStyle);
   }, [frameStyle]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.frameColor, JSON.stringify(frameColor));
+    writeStorage(STORAGE_KEYS.frameColor, frameColor);
   }, [frameColor]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.spreadMode, JSON.stringify(spreadMode));
+    writeStorage(STORAGE_KEYS.spreadMode, spreadMode);
   }, [spreadMode]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.scrollSpeed, JSON.stringify(scrollSpeed));
+    writeStorage(STORAGE_KEYS.scrollSpeed, scrollSpeed);
   }, [scrollSpeed]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.reciterId, JSON.stringify(reciterId));
+    writeStorage(STORAGE_KEYS.reciterId, reciterId);
   }, [reciterId]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.tafsirEdition, JSON.stringify(tafsirEdition));
+    writeStorage(STORAGE_KEYS.tafsirEdition, tafsirEdition);
   }, [tafsirEdition]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.currentPage, JSON.stringify(currentPage));
+    writeStorage(STORAGE_KEYS.currentPage, currentPage);
   }, [currentPage]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.stoppingPoint, JSON.stringify(stoppingPoint));
+    writeStorage(STORAGE_KEYS.stoppingPoint, stoppingPoint);
   }, [stoppingPoint]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.bookmarks, JSON.stringify(bookmarks));
+    writeStorage(STORAGE_KEYS.bookmarks, bookmarks);
   }, [bookmarks]);
 
   // Load 114 Surahs directory once
@@ -293,7 +316,7 @@ export default function App() {
     setPageError(null);
     setAyahSaveMenu(null);
     try {
-      const includeTajweed = mushafMode === 'tajweed';
+      const includeTajweed = mushafMode === 'tajweed' || mushafMode === 'dar-marifah';
       const requests: Array<Promise<MushafPageData>> = [
         fetchMushafPage(anchorPage, reciterId, tafsirEdition, includeTajweed),
       ];
@@ -362,7 +385,7 @@ export default function App() {
     loadingStreamNextRef.current = true;
     setLoadingNextInStream(true);
     try {
-      const includeTajweed = mushafMode === 'tajweed';
+      const includeTajweed = mushafMode === 'tajweed' || mushafMode === 'dar-marifah';
       const nextPagesToFetch: number[] = [lastPage + 1];
       if (spreadModeRef.current === 2 && lastPage + 2 <= 604) {
         nextPagesToFetch.push(lastPage + 2);
@@ -408,7 +431,7 @@ export default function App() {
 
     loadingStreamPrevRef.current = true;
     try {
-      const includeTajweed = mushafMode === 'tajweed';
+      const includeTajweed = mushafMode === 'tajweed' || mushafMode === 'dar-marifah';
       const prevPagesToFetch: number[] = [];
       if (spreadModeRef.current === 2 && firstPage - 2 >= 1) {
         prevPagesToFetch.push(firstPage - 2, firstPage - 1);
@@ -840,7 +863,7 @@ export default function App() {
     (ayah: AyahItem, clientX: number, clientY: number) => {
       setSelectedAyah(ayah);
       const menuWidth = 276;
-      const menuHeight = 292;
+      const menuHeight = 342;
       const x = clientX > 0 ? clientX : window.innerWidth / 2;
       const y = clientY > 0 ? clientY : window.innerHeight / 2;
 
@@ -1535,7 +1558,9 @@ export default function App() {
           open={screenOptionsOpen}
           mushafMode={mushafMode}
           onToggleMushafMode={() =>
-            setMushafMode((m) => (m === 'classic' ? 'tajweed' : 'classic'))
+            setMushafMode((m) =>
+              m === 'classic' ? 'tajweed' : m === 'tajweed' ? 'dar-marifah' : 'classic'
+            )
           }
           numeralStyle={numeralStyle}
           onToggleNumeralStyle={() =>
@@ -1699,6 +1724,23 @@ export default function App() {
               >
                 <Play className="w-4 h-4 shrink-0" />
                 <span>الاستماع للآية</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setAyahSaveMenu(null);
+                  setAppearanceOpen(true);
+                }}
+                className="tv-focusable w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-medium cursor-pointer text-right"
+                style={{
+                  backgroundColor: 'var(--bg-elevated)',
+                  color: 'var(--text-primary)',
+                  border: '1px solid var(--border-hairline)',
+                }}
+              >
+                <Settings className="w-4 h-4 shrink-0" />
+                <span>الإعدادات</span>
               </button>
             </div>
           </div>

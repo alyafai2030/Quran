@@ -429,16 +429,26 @@ export const AppearanceModal: React.FC<AppearanceModalProps> = ({
               <div
                 className="rounded-xl px-5 py-4 text-center transition-colors"
                 style={{
-                  backgroundColor: currentThemeOpt.swatchBg,
-                  color: currentThemeOpt.swatchText,
+                  backgroundColor:
+                    mushafMode === 'dar-marifah' && !currentThemeOpt.isDark
+                      ? '#fcf7e8'
+                      : currentThemeOpt.swatchBg,
+                  color:
+                    mushafMode === 'dar-marifah' && !currentThemeOpt.isDark
+                      ? '#1c1917'
+                      : currentThemeOpt.swatchText,
                   border:
-                    frameStyle === 'none'
+                    mushafMode === 'dar-marifah'
+                      ? '4px solid #c59b27'
+                      : frameStyle === 'none'
                       ? '1px solid var(--border-hairline)'
                       : frameStyle === 'classic'
                       ? `3px double ${currentFrameHex}`
                       : `2px solid ${currentFrameHex}`,
                   boxShadow:
-                    frameStyle === 'ornate'
+                    mushafMode === 'dar-marifah'
+                      ? 'inset 0 0 0 2.5px #1d4ed8, inset 0 0 0 5px #9f1239, inset 0 0 0 7px #15803d'
+                      : frameStyle === 'ornate'
                       ? `inset 0 0 0 4px ${currentThemeOpt.swatchBg}, inset 0 0 0 5px ${currentFrameHex}`
                       : undefined,
                 }}
@@ -449,15 +459,40 @@ export const AppearanceModal: React.FC<AppearanceModalProps> = ({
                     fontSize: `${Math.min(fontSize, 36)}px`,
                   }}
                 >
-                  بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ ﴿{formatNum(1)}﴾
+                  {mushafMode === 'dar-marifah' ? (
+                    <>
+                      بِسْمِ <span style={{ color: '#6b7280' }}>ٱ</span>للَّهِ{' '}
+                      <span style={{ color: '#6b7280' }}>ٱل</span>رَّحْمَ
+                      <span style={{ color: '#d97706' }}>ٰ</span>نِ{' '}
+                      <span style={{ color: '#6b7280' }}>ٱل</span>رَّحِ
+                      <span style={{ color: '#ea580c' }}>ي</span>مِ{' '}
+                      <span
+                        className="inline-flex items-center justify-center rounded-full text-[0.55em] font-ui font-bold px-1.5 py-0.5 align-middle"
+                        style={{
+                          backgroundColor: '#1d4ed8',
+                          color: '#ffffff',
+                          border: '1.5px solid #c59b27',
+                        }}
+                      >
+                        {formatNum(1)}
+                      </span>
+                    </>
+                  ) : (
+                    <>بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ ﴿{formatNum(1)}﴾</>
+                  )}
                 </p>
                 <p className="text-[11px] opacity-75 mt-1">
-                  خط مصحف المدينة النبوية (مجمع الملك فهد) · صفحة {formatNum(55)}
+                  {mushafMode === 'dar-marifah'
+                    ? 'المصحف الملون المجود (دار المعرفة) · ٣ ألوان رئيسية · صفحة '
+                    : mushafMode === 'tajweed'
+                    ? 'المصحف الملون (مصحف التجويد) · صفحة '
+                    : 'خط مصحف المدينة النبوية (مجمع الملك فهد) · صفحة '}
+                  {formatNum(55)}
                 </p>
               </div>
 
-              {/* Mushaf Type: Madinah Mushaf vs Colored Tajweed */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {/* Mushaf Type: Madinah Mushaf vs Colored Tajweed vs Dar Al-Marifah */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 <button
                   type="button"
                   onClick={() => onChangeMushafMode('classic')}
@@ -500,6 +535,29 @@ export const AppearanceModal: React.FC<AppearanceModalProps> = ({
                     </p>
                   </div>
                   {mushafMode === 'tajweed' && (
+                    <Check className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)' }} />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onChangeMushafMode('dar-marifah')}
+                  className="tv-focusable flex items-center justify-between gap-3 p-4 rounded-xl text-right cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--bg-elevated)',
+                    border:
+                      mushafMode === 'dar-marifah'
+                        ? '2px solid var(--accent)'
+                        : '1px solid var(--border-hairline)',
+                  }}
+                >
+                  <div>
+                    <p className="text-sm font-semibold">المصحف الملون المجود (دار المعرفة)</p>
+                    <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                      بالرسم العثماني والإطار المزخرف المذهب والألوان الثلاثة (٢٨ حكماً تجويدياً)
+                    </p>
+                  </div>
+                  {mushafMode === 'dar-marifah' && (
                     <Check className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)' }} />
                   )}
                 </button>

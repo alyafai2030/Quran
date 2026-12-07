@@ -43,7 +43,7 @@ export const TVInstallModal: React.FC<TVInstallModalProps> = ({
   const [copied, setCopied] = useState(false);
 
   const appUrl =
-    typeof window !== 'undefined' ? window.location.origin : '';
+    typeof window !== 'undefined' ? window.location.href.split('#')[0] : '';
 
   useEffect(() => {
     if (!open || !appUrl) return;

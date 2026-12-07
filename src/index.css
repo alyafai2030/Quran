@@ -126,7 +126,7 @@ body {
   font-family: "IBM Plex Sans Arabic", system-ui, sans-serif;
   transition: background-color 200ms cubic-bezier(0.16, 1, 0.3, 1),
     color 200ms cubic-bezier(0.16, 1, 0.3, 1);
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 .font-quran {

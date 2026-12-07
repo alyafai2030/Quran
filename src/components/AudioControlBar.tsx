@@ -153,14 +153,20 @@ export const AudioControlBar: React.FC<AudioControlBarProps> = ({
             className="tv-focusable inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer"
             style={{
               backgroundColor:
-                mushafMode === 'tajweed' ? 'var(--accent)' : 'var(--bg-elevated)',
+                mushafMode !== 'classic' ? 'var(--accent)' : 'var(--bg-elevated)',
               color:
-                mushafMode === 'tajweed' ? 'var(--accent-fg)' : 'var(--text-primary)',
+                mushafMode !== 'classic' ? 'var(--accent-fg)' : 'var(--text-primary)',
               border: '1px solid var(--border-hairline)',
             }}
           >
             <Palette className="w-3.5 h-3.5" />
-            <span>{mushafMode === 'tajweed' ? 'مصحف التجويد' : 'المصحف العادي'}</span>
+            <span>
+              {mushafMode === 'dar-marifah'
+                ? 'دار المعرفة'
+                : mushafMode === 'tajweed'
+                  ? 'مصحف التجويد'
+                  : 'المصحف العادي'}
+            </span>
           </button>
 
           {/* Font Size Stepper */}

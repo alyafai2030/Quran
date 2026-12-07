@@ -11,7 +11,7 @@ export type SpreadMode = 1 | 2;
 
 export type ScrollSpeed = number; // 1 (slowest) to 10 (fastest)
 
-export type MushafMode = 'classic' | 'tajweed';
+export type MushafMode = 'classic' | 'tajweed' | 'dar-marifah';
 
 export type NumeralStyle = 'arabic' | 'english';
 
