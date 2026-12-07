@@ -5,7 +5,7 @@ import path from 'path';
 import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
-const BASE_PATH = '/Holy_Quran/';
+const BASE_PATH = '/Quran/';
 
 export default defineConfig(() => {
   return {
