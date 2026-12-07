@@ -1,0 +1,10 @@
+{
+  "name": "Remix Remix Remix Remix المصحف الرقمي — النور",
+  "description": "تطبيق القرآن الكريم الرقمي لشاشات التلفاز والأجهزة الذكية مع التفسير، الاستماع المباشر، الأوامر الصوتية، والبحث الذكي.",
+  "requestFramePermissions": [
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

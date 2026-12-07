@@ -1,0 +1,1835 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  BookOpen,
+  Bookmark,
+  BookmarkCheck,
+  ChevronsDown,
+  Play,
+  Settings,
+  X,
+} from 'lucide-react';
+import type {
+  AyahItem,
+  BookmarkItem,
+  FrameColorId,
+  FrameStyle,
+  MushafMode,
+  MushafPageData,
+  NumeralStyle,
+  ScrollSpeed,
+  SpreadMode,
+  StoppingPoint,
+  SurahSummary,
+  ThemeId,
+  VoiceIntentResult,
+} from './types/quran';
+import {
+  formatDigits,
+  getScrollSpeedInfo,
+  RECITER_OPTIONS,
+  THEME_OPTIONS,
+} from './data/quranConfig';
+import { NumeralProvider } from './context/NumeralContext';
+import {
+  fetchAyahByRef,
+  fetchMushafPage,
+  fetchSurahsList,
+} from './data/quranApi';
+import { MushafPageView } from './components/MushafPageView';
+import { TafsirPanel } from './components/TafsirPanel';
+import { NavigationDrawer } from './components/NavigationDrawer';
+import { AppearanceModal } from './components/AppearanceModal';
+import { SmartSearchModal } from './components/SmartSearchModal';
+import { BookmarksModal } from './components/BookmarksModal';
+import { VoiceControlOverlay } from './components/VoiceControlOverlay';
+import { ScreenQuickOptions } from './components/ScreenQuickOptions';
+import { TVInstallModal } from './components/TVInstallModal';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { usePWAInstall } from './hooks/usePWAInstall';
+
+const STORAGE_KEYS = {
+  theme: 'alnoor_theme',
+  mushafMode: 'alnoor_mushaf_mode_v2',
+  numeralStyle: 'alnoor_numeral_style',
+  frameStyle: 'alnoor_frame_style',
+  frameColor: 'alnoor_frame_color_v2',
+  fontSize: 'alnoor_font_size_v2',
+  spreadMode: 'alnoor_spread_mode',
+  scrollSpeed: 'alnoor_scroll_speed',
+  reciterId: 'alnoor_reciter_id',
+  tafsirEdition: 'alnoor_tafsir_edition',
+  currentPage: 'alnoor_current_page',
+  stoppingPoint: 'alnoor_stopping_point',
+  bookmarks: 'alnoor_bookmarks',
+};
+
+function readStorage<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export default function App() {
+  // Persisted Reader Preferences
+  const [theme, setTheme] = useState<ThemeId>(() => readStorage(STORAGE_KEYS.theme, 'parchment'));
+  const [mushafMode, setMushafMode] = useState<MushafMode>(() =>
+    readStorage(STORAGE_KEYS.mushafMode, 'classic')
+  );
+  const [numeralStyle, setNumeralStyle] = useState<NumeralStyle>(() =>
+    readStorage(STORAGE_KEYS.numeralStyle, 'arabic')
+  );
+  const [frameStyle, setFrameStyle] = useState<FrameStyle>(() =>
+    readStorage(STORAGE_KEYS.frameStyle, 'ornate')
+  );
+  const [frameColor, setFrameColor] = useState<FrameColorId>(() =>
+    readStorage(STORAGE_KEYS.frameColor, 'emerald')
+  );
+  const [fontSize, setFontSize] = useState<number>(() =>
+    readStorage(STORAGE_KEYS.fontSize, 26)
+  );
+  const [spreadMode, setSpreadMode] = useState<SpreadMode>(() =>
+    readStorage(STORAGE_KEYS.spreadMode, 1)
+  );
+  const [scrollSpeed, setScrollSpeed] = useState<ScrollSpeed>(() => {
+    const saved = readStorage(STORAGE_KEYS.scrollSpeed, 4);
+    return Math.max(1, Math.min(10, Number(saved) || 4));
+  });
+  const [reciterId, setReciterId] = useState<string>(() =>
+    readStorage(STORAGE_KEYS.reciterId, 'ar.alafasy')
+  );
+  const [tafsirEdition, setTafsirEdition] = useState<string>(() =>
+    readStorage(STORAGE_KEYS.tafsirEdition, 'ar.muyassar')
+  );
+  const [currentPage, setCurrentPage] = useState<number>(() =>
+    readStorage(STORAGE_KEYS.currentPage, 1)
+  );
+  const [anchorPage, setAnchorPage] = useState<number>(() =>
+    readStorage(STORAGE_KEYS.currentPage, 1)
+  );
+  const [stoppingPoint, setStoppingPoint] = useState<StoppingPoint | null>(() =>
+    readStorage(STORAGE_KEYS.stoppingPoint, null)
+  );
+  const [bookmarks, setBookmarks] = useState<BookmarkItem[]>(() =>
+    readStorage(STORAGE_KEYS.bookmarks, [])
+  );
+
+  // Quran Vertical Stream State
+  const [surahs, setSurahs] = useState<SurahSummary[]>([]);
+  const [loadedPages, setLoadedPages] = useState<MushafPageData[]>([]);
+  const [loadingPage, setLoadingPage] = useState<boolean>(true);
+  const [loadingNextInStream, setLoadingNextInStream] = useState<boolean>(false);
+  const [pageError, setPageError] = useState<string | null>(null);
+
+  // Interactive Reader State
+  const [selectedAyah, setSelectedAyah] = useState<AyahItem | null>(null);
+  const [tafsirOpen, setTafsirOpen] = useState<boolean>(false);
+  const [autoScroll, setAutoScroll] = useState<boolean>(false);
+  const [screenOptionsOpen, setScreenOptionsOpen] = useState<boolean>(false);
+  const [pendingTargetAyah, setPendingTargetAyah] = useState<{
+    globalNumber: number;
+    openTafsir?: boolean;
+  } | null>(null);
+
+  // Small compact popover menu (appears on tap/click anywhere on the screen)
+  const [ayahSaveMenu, setAyahSaveMenu] = useState<{
+    ayah: AyahItem;
+    top: number;
+    left: number;
+  } | null>(null);
+
+  // Audio Playback State
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [playingAyah, setPlayingAyah] = useState<AyahItem | null>(null);
+  const [isAudioPlaying, setIsAudioPlaying] = useState<boolean>(false);
+  const autoAdvanceAfterLoadRef = useRef<boolean>(false);
+
+  // Overlays / Modals
+  const [navOpen, setNavOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchInitialQuery, setSearchInitialQuery] = useState('');
+  const [appearanceOpen, setAppearanceOpen] = useState(false);
+  const [bookmarksOpen, setBookmarksOpen] = useState(false);
+  const [voiceOpen, setVoiceOpen] = useState(false);
+  const [installOpen, setInstallOpen] = useState(false);
+
+  // Drag-to-scroll & pull state refs
+  const dragStateRef = useRef<{
+    active: boolean;
+    startY: number;
+    lastY: number;
+    moved: boolean;
+  }>({ active: false, startY: 0, lastY: 0, moved: false });
+  const suppressNextClickRef = useRef<boolean>(false);
+  const loadingStreamNextRef = useRef<boolean>(false);
+  const loadingStreamPrevRef = useRef<boolean>(false);
+  const prevPullCooldownRef = useRef<number>(0);
+
+  const {
+    isInstallable,
+    isInstalled,
+    isFullscreen,
+    platform,
+    install: installPWA,
+    toggleFullscreen,
+  } = usePWAInstall();
+
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 3000);
+  }, []);
+
+  const formatNum = useCallback(
+    (value: number | string) => formatDigits(value, numeralStyle),
+    [numeralStyle]
+  );
+
+  // Sync theme to <html>
+  useEffect(() => {
+    const root = document.documentElement;
+    root.setAttribute('data-theme', theme);
+    const themeOpt = THEME_OPTIONS.find((t) => t.id === theme);
+    if (themeOpt?.isDark) {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+    localStorage.setItem(STORAGE_KEYS.theme, JSON.stringify(theme));
+    const themeMeta = document.querySelector('meta[name="theme-color"]');
+    if (themeMeta && themeOpt) {
+      themeMeta.setAttribute('content', themeOpt.swatchBg);
+    }
+  }, [theme]);
+
+  // Clean up deprecated font key from previous session if present
+  useEffect(() => {
+    try {
+      localStorage.removeItem('alnoor_quran_font');
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.fontSize, JSON.stringify(fontSize));
+  }, [fontSize]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.mushafMode, JSON.stringify(mushafMode));
+  }, [mushafMode]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.numeralStyle, JSON.stringify(numeralStyle));
+  }, [numeralStyle]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.frameStyle, JSON.stringify(frameStyle));
+  }, [frameStyle]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.frameColor, JSON.stringify(frameColor));
+  }, [frameColor]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.spreadMode, JSON.stringify(spreadMode));
+  }, [spreadMode]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.scrollSpeed, JSON.stringify(scrollSpeed));
+  }, [scrollSpeed]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.reciterId, JSON.stringify(reciterId));
+  }, [reciterId]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.tafsirEdition, JSON.stringify(tafsirEdition));
+  }, [tafsirEdition]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.currentPage, JSON.stringify(currentPage));
+  }, [currentPage]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.stoppingPoint, JSON.stringify(stoppingPoint));
+  }, [stoppingPoint]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.bookmarks, JSON.stringify(bookmarks));
+  }, [bookmarks]);
+
+  // Load 114 Surahs directory once
+  useEffect(() => {
+    fetchSurahsList()
+      .then((list) => {
+        if (Array.isArray(list)) {
+          setSurahs(list);
+        }
+      })
+      .catch(() => {
+        // Non-fatal
+      });
+  }, []);
+
+  // Explicit navigation helper (resets vertical stream to target page)
+  const navigateToPage = useCallback((page: number) => {
+    const clamped = Math.max(1, Math.min(604, page));
+    setAnchorPage(clamped);
+    setCurrentPage(clamped);
+    setAyahSaveMenu(null);
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  }, []);
+
+  // Load anchor page(s) and seed next page right below for effortless vertical scrolling
+  const loadInitialStream = useCallback(async () => {
+    setLoadingPage(true);
+    setPageError(null);
+    setAyahSaveMenu(null);
+    try {
+      const includeTajweed = mushafMode === 'tajweed';
+      const requests: Array<Promise<MushafPageData>> = [
+        fetchMushafPage(anchorPage, reciterId, tafsirEdition, includeTajweed),
+      ];
+
+      if (spreadMode === 2 && anchorPage < 604) {
+        requests.push(
+          fetchMushafPage(anchorPage + 1, reciterId, tafsirEdition, includeTajweed)
+        );
+      }
+
+      const initialBatch = await Promise.all(requests);
+      setLoadedPages(initialBatch);
+
+      const combined = initialBatch.flatMap((p) => p.ayahs);
+      setSelectedAyah((prev) => {
+        if (!prev) return combined[0] || null;
+        return combined.find((a) => a.number === prev.number) || combined[0] || null;
+      });
+    } catch (err) {
+      setPageError(err instanceof Error ? err.message : 'تعذر الاتصال بخادم المصحف');
+    } finally {
+      setLoadingPage(false);
+    }
+  }, [anchorPage, spreadMode, reciterId, tafsirEdition, mushafMode]);
+
+  useEffect(() => {
+    loadInitialStream();
+  }, [loadInitialStream]);
+
+  // Keep refs synced for scroll & auto-scroll handlers
+  const loadedPagesRef = useRef<MushafPageData[]>(loadedPages);
+  const currentPageRef = useRef<number>(currentPage);
+  const spreadModeRef = useRef<SpreadMode>(spreadMode);
+  const scrollSpeedRef = useRef<ScrollSpeed>(scrollSpeed);
+  const loadingPageRef = useRef<boolean>(loadingPage);
+
+  useEffect(() => {
+    loadedPagesRef.current = loadedPages;
+  }, [loadedPages]);
+
+  useEffect(() => {
+    currentPageRef.current = currentPage;
+  }, [currentPage]);
+
+  useEffect(() => {
+    spreadModeRef.current = spreadMode;
+  }, [spreadMode]);
+
+  useEffect(() => {
+    scrollSpeedRef.current = scrollSpeed;
+  }, [scrollSpeed]);
+
+  useEffect(() => {
+    loadingPageRef.current = loadingPage;
+  }, [loadingPage]);
+
+  // Append next page(s) below when scrolling down or preloading
+  const appendNextStreamPage = useCallback(async () => {
+    if (loadingStreamNextRef.current || loadingPageRef.current) return;
+    const existing = loadedPagesRef.current;
+    if (existing.length === 0) return;
+
+    const lastPage = existing[existing.length - 1].page;
+    if (lastPage >= 604) return;
+
+    loadingStreamNextRef.current = true;
+    setLoadingNextInStream(true);
+    try {
+      const includeTajweed = mushafMode === 'tajweed';
+      const nextPagesToFetch: number[] = [lastPage + 1];
+      if (spreadModeRef.current === 2 && lastPage + 2 <= 604) {
+        nextPagesToFetch.push(lastPage + 2);
+      }
+
+      const fetched = await Promise.all(
+        nextPagesToFetch.map((p) =>
+          fetchMushafPage(p, reciterId, tafsirEdition, includeTajweed)
+        )
+      );
+
+      setLoadedPages((prev) => {
+        const seen = new Set(prev.map((p) => p.page));
+        const additions = fetched.filter((p) => !seen.has(p.page));
+        if (additions.length === 0) return prev;
+        const nextList = [...prev, ...additions];
+        // Keep DOM light if user scrolls through dozens of pages
+        if (nextList.length > 16) {
+          return nextList.slice(nextList.length - 16);
+        }
+        return nextList;
+      });
+    } catch {
+      // Silently ignore; next scroll attempt will retry
+    } finally {
+      loadingStreamNextRef.current = false;
+      setLoadingNextInStream(false);
+    }
+  }, [mushafMode, reciterId, tafsirEdition]);
+
+  // Prepend previous page when pulling/scrolling up at the top of the stream
+  const prependPrevStreamPage = useCallback(async () => {
+    if (loadingStreamPrevRef.current || loadingPageRef.current) return;
+    const existing = loadedPagesRef.current;
+    if (existing.length === 0) return;
+
+    const firstPage = existing[0].page;
+    if (firstPage <= 1) return;
+
+    const now = Date.now();
+    if (now - prevPullCooldownRef.current < 700) return;
+    prevPullCooldownRef.current = now;
+
+    loadingStreamPrevRef.current = true;
+    try {
+      const includeTajweed = mushafMode === 'tajweed';
+      const prevPagesToFetch: number[] = [];
+      if (spreadModeRef.current === 2 && firstPage - 2 >= 1) {
+        prevPagesToFetch.push(firstPage - 2, firstPage - 1);
+      } else {
+        prevPagesToFetch.push(firstPage - 1);
+      }
+
+      const fetched = await Promise.all(
+        prevPagesToFetch.map((p) =>
+          fetchMushafPage(p, reciterId, tafsirEdition, includeTajweed)
+        )
+      );
+
+      const prevScrollHeight = document.documentElement.scrollHeight;
+      setLoadedPages((prev) => {
+        const seen = new Set(prev.map((p) => p.page));
+        const additions = fetched.filter((p) => !seen.has(p.page));
+        if (additions.length === 0) return prev;
+        return [...additions, ...prev];
+      });
+
+      window.requestAnimationFrame(() => {
+        const addedHeight = document.documentElement.scrollHeight - prevScrollHeight;
+        if (addedHeight > 0) {
+          window.scrollBy(0, Math.min(addedHeight, 260));
+        }
+      });
+    } catch {
+      // Ignore transient errors
+    } finally {
+      loadingStreamPrevRef.current = false;
+    }
+  }, [mushafMode, reciterId, tafsirEdition]);
+
+  // Immediately load the next page right below once the initial page finishes loading
+  // so that dragging/scrolling down works even when a single page fits inside a tall TV viewport
+  useEffect(() => {
+    if (loadingPage || loadedPages.length === 0) return;
+    const expectedMin = spreadMode === 2 ? 4 : 2;
+    if (loadedPages.length < expectedMin && loadedPages[loadedPages.length - 1].page < 604) {
+      const timer = window.setTimeout(() => {
+        appendNextStreamPage();
+      }, 250);
+      return () => window.clearTimeout(timer);
+    }
+  }, [loadingPage, loadedPages, spreadMode, appendNextStreamPage]);
+
+  // Sync currentPage with the visible Mushaf page during manual scrolling & auto-append near bottom
+  const syncVisiblePageFromScroll = useCallback(() => {
+    const pageEls = document.querySelectorAll<HTMLElement>('[data-mushaf-page]');
+    const anchorY = window.innerHeight * 0.35;
+    for (const el of pageEls) {
+      const rect = el.getBoundingClientRect();
+      if (rect.top <= anchorY && rect.bottom >= anchorY) {
+        const pNum = Number(el.getAttribute('data-mushaf-page'));
+        if (pNum && pNum !== currentPageRef.current) {
+          currentPageRef.current = pNum;
+          setCurrentPage(pNum);
+        }
+        break;
+      }
+    }
+
+    const remaining =
+      document.documentElement.scrollHeight - (window.innerHeight + window.scrollY);
+    if (remaining < 1100) {
+      appendNextStreamPage();
+    }
+  }, [appendNextStreamPage]);
+
+  useEffect(() => {
+    let ticking = false;
+    const onScroll = () => {
+      if (ticking) return;
+      ticking = true;
+      window.requestAnimationFrame(() => {
+        ticking = false;
+        syncVisiblePageFromScroll();
+      });
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      if (e.deltaY < -35 && window.scrollY <= 4) {
+        prependPrevStreamPage();
+      }
+    };
+
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('wheel', onWheel, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('wheel', onWheel);
+    };
+  }, [syncVisiblePageFromScroll, prependPrevStreamPage]);
+
+  // Mouse drag-to-scroll & touch top-pull support (for "سحب الشاشة الى الاسفل")
+  useEffect(() => {
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.pointerType !== 'mouse' || e.button !== 0) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target?.closest(
+          'button, a, input, select, textarea, [data-ayah-save-menu="true"], [role="dialog"]'
+        )
+      ) {
+        return;
+      }
+      dragStateRef.current = {
+        active: true,
+        startY: e.clientY,
+        lastY: e.clientY,
+        moved: false,
+      };
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      const st = dragStateRef.current;
+      if (!st.active) return;
+      const totalDy = e.clientY - st.startY;
+      if (!st.moved && Math.abs(totalDy) > 7) {
+        st.moved = true;
+      }
+      if (st.moved) {
+        const stepDy = e.clientY - st.lastY;
+        if (window.scrollY <= 2 && stepDy > 18) {
+          prependPrevStreamPage();
+        } else {
+          window.scrollBy(0, -stepDy);
+        }
+        st.lastY = e.clientY;
+      }
+    };
+
+    const onPointerUp = () => {
+      const st = dragStateRef.current;
+      if (st.active && st.moved) {
+        suppressNextClickRef.current = true;
+        window.setTimeout(() => {
+          suppressNextClickRef.current = false;
+        }, 80);
+      }
+      st.active = false;
+      st.moved = false;
+    };
+
+    let touchStartY = 0;
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length === 1) {
+        touchStartY = e.touches[0].clientY;
+      }
+    };
+    const onTouchEnd = (e: TouchEvent) => {
+      if (e.changedTouches.length === 1) {
+        const dy = e.changedTouches[0].clientY - touchStartY;
+        if (dy > 70 && window.scrollY <= 4) {
+          prependPrevStreamPage();
+        }
+      }
+    };
+
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
+    window.addEventListener('touchstart', onTouchStart, { passive: true });
+    window.addEventListener('touchend', onTouchEnd, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
+      window.removeEventListener('touchstart', onTouchStart);
+      window.removeEventListener('touchend', onTouchEnd);
+    };
+  }, [prependPrevStreamPage]);
+
+  // Keep Smart TV / device screen awake while auto-scrolling or playing audio recitation
+  useEffect(() => {
+    if (!autoScroll && !isAudioPlaying) return;
+    const nav = navigator as unknown as {
+      wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> };
+    };
+    if (!nav.wakeLock) return;
+
+    let sentinel: { release: () => Promise<void> } | null = null;
+    let active = true;
+    nav.wakeLock
+      .request('screen')
+      .then((s) => {
+        if (active) sentinel = s;
+        else s.release().catch(() => {});
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+      sentinel?.release().catch(() => {});
+    };
+  }, [autoScroll, isAudioPlaying]);
+
+  const visibleAyahs = useMemo(
+    () => loadedPages.flatMap((p) => p.ayahs),
+    [loadedPages]
+  );
+
+  const currentSurahSummary = useMemo(() => {
+    const activePageObj =
+      loadedPages.find((p) => p.page === currentPage) || loadedPages[0];
+    const activeSurahNum =
+      activePageObj?.ayahs[0]?.surah.number || selectedAyah?.surah.number || null;
+    if (!activeSurahNum) return null;
+    return surahs.find((s) => s.number === activeSurahNum) || null;
+  }, [loadedPages, currentPage, selectedAyah, surahs]);
+
+  const bookmarkedNumbers = useMemo(
+    () => new Set(bookmarks.map((b) => b.globalAyahNumber)),
+    [bookmarks]
+  );
+
+  const saveStoppingPoint = useCallback(
+    (ayah: AyahItem, silent = false) => {
+      const point: StoppingPoint = {
+        surahNumber: ayah.surah.number,
+        surahName: ayah.surah.name,
+        ayahNumberInSurah: ayah.numberInSurah,
+        globalAyahNumber: ayah.number,
+        page: ayah.page,
+        versePreview: ayah.text,
+        updatedAt: Date.now(),
+      };
+      setStoppingPoint(point);
+      if (!silent) {
+        showToast(
+          `تم حفظ موضع التوقف: ${ayah.surah.name} · الآية ${formatNum(
+            ayah.numberInSurah
+          )}`
+        );
+      }
+    },
+    [showToast, formatNum]
+  );
+
+  const scrollAyahIntoView = useCallback((globalAyahNumber: number) => {
+    window.setTimeout(() => {
+      const el = document.querySelector(`[data-ayah-global="${globalAyahNumber}"]`);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 120);
+  }, []);
+
+  useEffect(() => {
+    if (!pendingTargetAyah || visibleAyahs.length === 0) return;
+    const match = visibleAyahs.find((a) => a.number === pendingTargetAyah.globalNumber);
+    if (match) {
+      setSelectedAyah(match);
+      if (pendingTargetAyah.openTafsir) setTafsirOpen(true);
+      scrollAyahIntoView(match.number);
+      setPendingTargetAyah(null);
+    }
+  }, [pendingTargetAyah, visibleAyahs, scrollAyahIntoView]);
+
+  // Play specific Ayah
+  const playAyah = useCallback(
+    (ayah: AyahItem) => {
+      if (!audioRef.current) {
+        audioRef.current = new Audio();
+      }
+      const audio = audioRef.current;
+      const src = ayah.audio || ayah.audioFallback;
+      if (!src) {
+        showToast('التلاوة غير متوفرة لهذه الآية حالياً');
+        return;
+      }
+
+      if (audio.src !== src) {
+        audio.src = src;
+      }
+      setPlayingAyah(ayah);
+      setSelectedAyah(ayah);
+      scrollAyahIntoView(ayah.number);
+
+      audio
+        .play()
+        .then(() => {
+          setIsAudioPlaying(true);
+        })
+        .catch(() => {
+          if (ayah.audioFallback && audio.src !== ayah.audioFallback) {
+            audio.src = ayah.audioFallback;
+            audio
+              .play()
+              .then(() => setIsAudioPlaying(true))
+              .catch(() => setIsAudioPlaying(false));
+          } else {
+            setIsAudioPlaying(false);
+          }
+        });
+    },
+    [scrollAyahIntoView, showToast]
+  );
+
+  const pauseAudio = useCallback(() => {
+    audioRef.current?.pause();
+    setIsAudioPlaying(false);
+    if (playingAyah) {
+      saveStoppingPoint(playingAyah, true);
+    }
+  }, [playingAyah, saveStoppingPoint]);
+
+  useEffect(() => {
+    if (!audioRef.current) {
+      audioRef.current = new Audio();
+    }
+    const audio = audioRef.current;
+
+    const handleEnded = () => {
+      if (!playingAyah || visibleAyahs.length === 0) {
+        setIsAudioPlaying(false);
+        return;
+      }
+      const idx = visibleAyahs.findIndex((a) => a.number === playingAyah.number);
+      if (idx >= 0 && idx + 1 < visibleAyahs.length) {
+        playAyah(visibleAyahs[idx + 1]);
+      } else {
+        const nextPageStart = currentPage + spreadMode;
+        if (nextPageStart <= 604) {
+          autoAdvanceAfterLoadRef.current = true;
+          navigateToPage(nextPageStart);
+        } else {
+          setIsAudioPlaying(false);
+        }
+      }
+    };
+
+    audio.addEventListener('ended', handleEnded);
+    return () => {
+      audio.removeEventListener('ended', handleEnded);
+    };
+  }, [playingAyah, visibleAyahs, currentPage, spreadMode, playAyah, navigateToPage]);
+
+  useEffect(() => {
+    if (autoAdvanceAfterLoadRef.current && !loadingPage && visibleAyahs.length > 0) {
+      autoAdvanceAfterLoadRef.current = false;
+      playAyah(visibleAyahs[0]);
+    }
+  }, [loadingPage, visibleAyahs, playAyah]);
+
+  useEffect(() => {
+    if (isAudioPlaying && playingAyah) {
+      const updated = visibleAyahs.find((a) => a.number === playingAyah.number);
+      if (updated && updated.audio !== playingAyah.audio) {
+        playAyah(updated);
+      }
+    }
+  }, [visibleAyahs, isAudioPlaying, playingAyah, playAyah]);
+
+  const handleTogglePlay = useCallback(() => {
+    if (isAudioPlaying) {
+      pauseAudio();
+    } else if (playingAyah) {
+      const match = visibleAyahs.find((a) => a.number === playingAyah.number) || visibleAyahs[0];
+      if (match) playAyah(match);
+    } else if (selectedAyah) {
+      playAyah(selectedAyah);
+    } else if (visibleAyahs[0]) {
+      playAyah(visibleAyahs[0]);
+    }
+  }, [isAudioPlaying, pauseAudio, playingAyah, visibleAyahs, selectedAyah, playAyah]);
+
+  const handleNextAyah = useCallback(() => {
+    const active = playingAyah || selectedAyah;
+    if (!active || visibleAyahs.length === 0) return;
+    const idx = visibleAyahs.findIndex((a) => a.number === active.number);
+    if (idx >= 0 && idx + 1 < visibleAyahs.length) {
+      const next = visibleAyahs[idx + 1];
+      setSelectedAyah(next);
+      scrollAyahIntoView(next.number);
+      if (isAudioPlaying) playAyah(next);
+    } else if (currentPage + spreadMode <= 604) {
+      navigateToPage(currentPage + spreadMode);
+    }
+  }, [
+    playingAyah,
+    selectedAyah,
+    visibleAyahs,
+    isAudioPlaying,
+    playAyah,
+    scrollAyahIntoView,
+    currentPage,
+    spreadMode,
+    navigateToPage,
+  ]);
+
+  const handlePrevAyah = useCallback(() => {
+    const active = playingAyah || selectedAyah;
+    if (!active || visibleAyahs.length === 0) return;
+    const idx = visibleAyahs.findIndex((a) => a.number === active.number);
+    if (idx > 0) {
+      const prev = visibleAyahs[idx - 1];
+      setSelectedAyah(prev);
+      scrollAyahIntoView(prev.number);
+      if (isAudioPlaying) playAyah(prev);
+    } else if (currentPage - spreadMode >= 1) {
+      navigateToPage(currentPage - spreadMode);
+    }
+  }, [
+    playingAyah,
+    selectedAyah,
+    visibleAyahs,
+    isAudioPlaying,
+    playAyah,
+    scrollAyahIntoView,
+    currentPage,
+    spreadMode,
+    navigateToPage,
+  ]);
+
+  const handleNextPage = useCallback(() => {
+    navigateToPage(Math.min(604, currentPage + spreadMode));
+  }, [currentPage, spreadMode, navigateToPage]);
+
+  const handlePrevPage = useCallback(() => {
+    navigateToPage(Math.max(1, currentPage - spreadMode));
+  }, [currentPage, spreadMode, navigateToPage]);
+
+  // Open the small compact menu (Image 2) near click coordinates
+  const openCompactMenuAt = useCallback(
+    (ayah: AyahItem, clientX: number, clientY: number) => {
+      setSelectedAyah(ayah);
+      const menuWidth = 276;
+      const menuHeight = 292;
+      const x = clientX > 0 ? clientX : window.innerWidth / 2;
+      const y = clientY > 0 ? clientY : window.innerHeight / 2;
+
+      const left = Math.max(
+        12,
+        Math.min(window.innerWidth - menuWidth - 12, x - menuWidth / 2)
+      );
+      const top =
+        y + menuHeight + 16 > window.innerHeight
+          ? Math.max(16, y - menuHeight - 10)
+          : Math.max(16, y + 10);
+
+      setAyahSaveMenu({ ayah, top, left });
+    },
+    []
+  );
+
+  // Find nearest Ayah to a screen Y position when user taps outside a specific ayah span
+  const findNearestAyahForPoint = useCallback(
+    (clientY: number): AyahItem | null => {
+      if (visibleAyahs.length === 0) return null;
+      const ayahEls = Array.from(
+        document.querySelectorAll<HTMLElement>('[data-ayah-global]')
+      );
+      let bestEl: HTMLElement | null = null;
+      let bestDist = Infinity;
+
+      for (const el of ayahEls) {
+        const rect = el.getBoundingClientRect();
+        if (rect.bottom < 0 || rect.top > window.innerHeight) continue;
+        const centerY = (rect.top + rect.bottom) / 2;
+        const dist =
+          clientY >= rect.top && clientY <= rect.bottom ? 0 : Math.abs(centerY - clientY);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestEl = el;
+        }
+      }
+
+      if (bestEl) {
+        const num = Number(bestEl.getAttribute('data-ayah-global'));
+        const match = visibleAyahs.find((a) => a.number === num);
+        if (match) return match;
+      }
+      return (
+        visibleAyahs.find((a) => a.page === currentPageRef.current) ||
+        selectedAyah ||
+        visibleAyahs[0]
+      );
+    },
+    [visibleAyahs, selectedAyah]
+  );
+
+  const handleToggleBookmark = useCallback(
+    (ayah: AyahItem) => {
+      setBookmarks((prev) => {
+        const exists = prev.some((b) => b.globalAyahNumber === ayah.number);
+        if (exists) {
+          showToast('تمت إزالة العلامة المرجعية');
+          return prev.filter((b) => b.globalAyahNumber !== ayah.number);
+        }
+        const item: BookmarkItem = {
+          id: `${ayah.number}-${Date.now()}`,
+          surahNumber: ayah.surah.number,
+          surahName: ayah.surah.name,
+          ayahNumberInSurah: ayah.numberInSurah,
+          globalAyahNumber: ayah.number,
+          page: ayah.page,
+          versePreview: ayah.text,
+          updatedAt: Date.now(),
+        };
+        showToast('تمت إضافة الآية إلى العلامات المرجعية');
+        return [item, ...prev];
+      });
+    },
+    [showToast]
+  );
+
+  const handleResumeStoppingPoint = useCallback(() => {
+    if (!stoppingPoint) {
+      showToast('لا توجد نقطة توقف محفوظة بعد');
+      return;
+    }
+    navigateToPage(stoppingPoint.page);
+    setPendingTargetAyah({
+      globalNumber: stoppingPoint.globalAyahNumber,
+      openTafsir: false,
+    });
+    showToast(
+      `تمت العودة إلى ${stoppingPoint.surahName} · الآية ${formatNum(
+        stoppingPoint.ayahNumberInSurah
+      )}`
+    );
+  }, [stoppingPoint, navigateToPage, showToast, formatNum]);
+
+  const handleJumpToAyah = useCallback(
+    (page: number, globalAyahNumber: number, openTafsir = false) => {
+      navigateToPage(page);
+      setPendingTargetAyah({ globalNumber: globalAyahNumber, openTafsir });
+    },
+    [navigateToPage]
+  );
+
+  // Continuous Silent Multi-Page Auto-Scroll over loadedPages
+  useEffect(() => {
+    if (!autoScroll) return;
+
+    let stopped = false;
+    let rafId = 0;
+    let lastTime = performance.now();
+    let fraction = 0;
+
+    const tick = (now: number) => {
+      if (stopped) return;
+      const dt = Math.min(0.1, (now - lastTime) / 1000);
+      lastTime = now;
+
+      if (!loadingPageRef.current || loadedPagesRef.current.length > 0) {
+        const { pxPerSecond } = getScrollSpeedInfo(scrollSpeedRef.current);
+        const delta = pxPerSecond * dt + fraction;
+        const whole = Math.floor(delta);
+        fraction = delta - whole;
+
+        if (whole > 0) {
+          window.scrollBy(0, whole);
+        }
+
+        const remaining =
+          document.documentElement.scrollHeight - (window.innerHeight + window.scrollY);
+        const lastLoadedPage =
+          loadedPagesRef.current[loadedPagesRef.current.length - 1]?.page ??
+          currentPageRef.current;
+
+        if (remaining < 1400 && lastLoadedPage < 604) {
+          appendNextStreamPage();
+        }
+
+        if (remaining <= 2 && lastLoadedPage >= 604 && !loadingStreamNextRef.current) {
+          stopped = true;
+          setAutoScroll(false);
+          showToast('تم الوصول إلى نهاية المصحف الشريف');
+          return;
+        }
+      }
+
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+
+    // Tap ANY part of the screen to stop auto-scroll and show the small compact menu
+    const handleScreenTapStop = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-autoscroll-control="true"]')) {
+        return;
+      }
+      stopped = true;
+      e.preventDefault();
+      e.stopPropagation();
+
+      setAutoScroll(false);
+      const nearest = findNearestAyahForPoint(e.clientY);
+      if (nearest) {
+        openCompactMenuAt(nearest, e.clientX, e.clientY);
+      }
+      showToast('تم إيقاف التمرير التلقائي');
+    };
+
+    const timerId = window.setTimeout(() => {
+      window.addEventListener('pointerdown', handleScreenTapStop, { capture: true });
+    }, 100);
+
+    return () => {
+      stopped = true;
+      window.clearTimeout(timerId);
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('pointerdown', handleScreenTapStop, { capture: true });
+    };
+  }, [autoScroll, appendNextStreamPage, findNearestAyahForPoint, openCompactMenuAt, showToast]);
+
+  // Tapping ANY place on the screen opens the small compact menu (Image 2)
+  const handleScreenAreaClick = useCallback(
+    (e: React.MouseEvent<HTMLElement>) => {
+      if (autoScroll || suppressNextClickRef.current) return;
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+
+      if (
+        target.closest(
+          'button, a, select, input, textarea, [data-screen-ui="true"], [data-ayah-save-menu="true"], [role="dialog"]'
+        )
+      ) {
+        return;
+      }
+
+      // If the small menu is already open and user clicks empty space outside an ayah, close it
+      if (ayahSaveMenu && !target.closest('[data-ayah-global]')) {
+        setAyahSaveMenu(null);
+        return;
+      }
+
+      const nearest = findNearestAyahForPoint(e.clientY);
+      if (nearest) {
+        openCompactMenuAt(nearest, e.clientX, e.clientY);
+      }
+    },
+    [autoScroll, ayahSaveMenu, findNearestAyahForPoint, openCompactMenuAt]
+  );
+
+  // Close small menu on click inside header/modal or Escape
+  useEffect(() => {
+    if (!ayahSaveMenu) return;
+    const closeMenu = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-ayah-save-menu="true"]')) return;
+      if (target?.closest('[data-screen-ui="true"]')) {
+        setAyahSaveMenu(null);
+      }
+    };
+    const timer = window.setTimeout(() => {
+      window.addEventListener('pointerdown', closeMenu);
+    }, 50);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('pointerdown', closeMenu);
+    };
+  }, [ayahSaveMenu]);
+
+  // Google TV Remote / Keyboard Navigation Shortcuts
+  useEffect(() => {
+    const anyModalOpen =
+      navOpen || searchOpen || appearanceOpen || bookmarksOpen || voiceOpen || installOpen;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isInput =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT');
+
+      if (e.key === 'Escape' || e.key === 'BrowserBack' || (e.key === 'Backspace' && !isInput)) {
+        if (ayahSaveMenu) setAyahSaveMenu(null);
+        else if (screenOptionsOpen) setScreenOptionsOpen(false);
+        else if (installOpen) setInstallOpen(false);
+        else if (voiceOpen) setVoiceOpen(false);
+        else if (searchOpen) setSearchOpen(false);
+        else if (navOpen) setNavOpen(false);
+        else if (appearanceOpen) setAppearanceOpen(false);
+        else if (bookmarksOpen) setBookmarksOpen(false);
+        else if (tafsirOpen) setTafsirOpen(false);
+        else if (autoScroll) setAutoScroll(false);
+        return;
+      }
+
+      if (autoScroll && !isInput && (e.key === ' ' || e.key === 'Enter')) {
+        e.preventDefault();
+        setAutoScroll(false);
+        showToast('تم إيقاف التمرير التلقائي');
+        return;
+      }
+
+      if (isInput || anyModalOpen || tafsirOpen) return;
+
+      if (e.key === 'PageDown' || e.key === 'MediaTrackNext' || e.key === '[') {
+        e.preventDefault();
+        handleNextPage();
+      } else if (e.key === 'PageUp' || e.key === 'MediaTrackPrevious' || e.key === ']') {
+        e.preventDefault();
+        handlePrevPage();
+      } else if (e.key === 'MediaPlayPause' || (e.key === 'p' && !e.ctrlKey)) {
+        e.preventDefault();
+        handleTogglePlay();
+      } else if (e.key === 'm' || e.key === 'M') {
+        e.preventDefault();
+        setVoiceOpen(true);
+      } else if (e.key === 't' || e.key === 'T') {
+        e.preventDefault();
+        if (!selectedAyah && visibleAyahs[0]) setSelectedAyah(visibleAyahs[0]);
+        setTafsirOpen((v) => !v);
+      } else if (e.key === 's' || e.key === 'S') {
+        e.preventDefault();
+        setSearchOpen(true);
+      } else if (e.key === 'f' || e.key === 'F') {
+        e.preventDefault();
+        toggleFullscreen();
+      } else if (e.key === 'b' || e.key === 'B') {
+        e.preventDefault();
+        const targetAyah = playingAyah || selectedAyah || visibleAyahs[0];
+        if (targetAyah) saveStoppingPoint(targetAyah);
+      } else if (e.key === '+' || e.key === '=') {
+        e.preventDefault();
+        setFontSize((f) => Math.min(40, f + 2));
+      } else if (e.key === '-') {
+        e.preventDefault();
+        setFontSize((f) => Math.max(18, f - 2));
+      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        if (target?.getAttribute('data-tv-ayah') === 'true') {
+          const allAyahEls = Array.from(
+            document.querySelectorAll<HTMLElement>('[data-tv-ayah="true"]')
+          );
+          const idx = allAyahEls.indexOf(target);
+          if (idx !== -1) {
+            const nextIdx = e.key === 'ArrowDown' ? idx + 1 : idx - 1;
+            if (nextIdx >= 0 && nextIdx < allAyahEls.length) {
+              e.preventDefault();
+              allAyahEls[nextIdx].focus();
+            }
+          }
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    navOpen,
+    searchOpen,
+    appearanceOpen,
+    bookmarksOpen,
+    voiceOpen,
+    installOpen,
+    tafsirOpen,
+    autoScroll,
+    ayahSaveMenu,
+    screenOptionsOpen,
+    handleNextPage,
+    handlePrevPage,
+    handleTogglePlay,
+    toggleFullscreen,
+    playingAyah,
+    selectedAyah,
+    visibleAyahs,
+    saveStoppingPoint,
+    showToast,
+  ]);
+
+  // Execute Voice Command Intent
+  const executeVoiceIntent = useCallback(
+    async (intent: VoiceIntentResult) => {
+      if (intent.spokenFeedback) {
+        showToast(intent.spokenFeedback);
+      }
+
+      switch (intent.action) {
+        case 'navigate_surah': {
+          if (intent.surahNumber && intent.surahNumber >= 1 && intent.surahNumber <= 114) {
+            if (intent.ayahNumber && intent.ayahNumber >= 1) {
+              try {
+                const ayah = await fetchAyahByRef(`${intent.surahNumber}:${intent.ayahNumber}`);
+                if (ayah?.page) {
+                  handleJumpToAyah(ayah.page, ayah.number, false);
+                  return;
+                }
+              } catch {
+                // fallback
+              }
+            }
+            const surah = surahs.find((s) => s.number === intent.surahNumber);
+            if (surah) {
+              navigateToPage(surah.startPage);
+            }
+          }
+          break;
+        }
+        case 'navigate_page': {
+          if (intent.pageNumber) {
+            navigateToPage(intent.pageNumber);
+          }
+          break;
+        }
+        case 'play_audio': {
+          if (!isAudioPlaying) handleTogglePlay();
+          break;
+        }
+        case 'pause_audio': {
+          if (isAudioPlaying) pauseAudio();
+          break;
+        }
+        case 'next_page':
+          handleNextPage();
+          break;
+        case 'prev_page':
+          handlePrevPage();
+          break;
+        case 'next_ayah':
+          handleNextAyah();
+          break;
+        case 'prev_ayah':
+          handlePrevAyah();
+          break;
+        case 'open_tafsir':
+          if (!selectedAyah && visibleAyahs[0]) setSelectedAyah(visibleAyahs[0]);
+          setTafsirOpen(true);
+          break;
+        case 'close_tafsir':
+          setTafsirOpen(false);
+          break;
+        case 'set_theme':
+          if (intent.theme && THEME_OPTIONS.some((t) => t.id === intent.theme)) {
+            setTheme(intent.theme);
+          }
+          break;
+        case 'font_increase':
+          setFontSize((f) => Math.min(48, f + 4));
+          break;
+        case 'font_decrease':
+          setFontSize((f) => Math.max(22, f - 4));
+          break;
+        case 'set_spread':
+          if (intent.spread === 1 || intent.spread === 2) {
+            setSpreadMode(intent.spread);
+          }
+          break;
+        case 'autoscroll_start':
+          setAutoScroll(true);
+          break;
+        case 'autoscroll_stop':
+          setAutoScroll(false);
+          break;
+        case 'bookmark_save': {
+          const targetAyah = playingAyah || selectedAyah || visibleAyahs[0];
+          if (targetAyah) saveStoppingPoint(targetAyah);
+          break;
+        }
+        case 'bookmark_resume':
+          handleResumeStoppingPoint();
+          break;
+        case 'change_reciter':
+          if (intent.reciterId && RECITER_OPTIONS.some((r) => r.id === intent.reciterId)) {
+            setReciterId(intent.reciterId);
+          }
+          break;
+        case 'search':
+          if (intent.searchQuery) {
+            setSearchInitialQuery(intent.searchQuery);
+            setSearchOpen(true);
+          }
+          break;
+        default:
+          break;
+      }
+    },
+    [
+      showToast,
+      surahs,
+      handleJumpToAyah,
+      navigateToPage,
+      isAudioPlaying,
+      handleTogglePlay,
+      pauseAudio,
+      handleNextPage,
+      handlePrevPage,
+      handleNextAyah,
+      handlePrevAyah,
+      selectedAyah,
+      visibleAyahs,
+      playingAyah,
+      saveStoppingPoint,
+      handleResumeStoppingPoint,
+    ]
+  );
+
+  // Pair pages into 2-page spreads when spreadMode === 2
+  const pageRows = useMemo(() => {
+    if (spreadMode === 1) {
+      return loadedPages.map((p) => [p]);
+    }
+    const rows: MushafPageData[][] = [];
+    for (let i = 0; i < loadedPages.length; i += 2) {
+      const pair = [loadedPages[i]];
+      if (loadedPages[i + 1]) pair.push(loadedPages[i + 1]);
+      rows.push(pair);
+    }
+    return rows;
+  }, [loadedPages, spreadMode]);
+
+  const showResumeStrip =
+    stoppingPoint !== null &&
+    stoppingPoint.page !== currentPage &&
+    !(spreadMode === 2 && stoppingPoint.page === currentPage + 1);
+
+  const speedInfo = getScrollSpeedInfo(scrollSpeed);
+  const isDarkTheme = THEME_OPTIONS.find((t) => t.id === theme)?.isDark ?? false;
+
+  const highlightedAyahNumber =
+    ayahSaveMenu?.ayah.number ?? (tafsirOpen ? selectedAyah?.number ?? null : null);
+
+  return (
+    <NumeralProvider numeralStyle={numeralStyle}>
+      <div className="min-h-screen flex flex-col select-none md:select-text" onClick={handleScreenAreaClick}>
+        {/* Top Bar Contract */}
+        <header
+          data-screen-ui="true"
+          className="sticky top-0 z-40 backdrop-blur-md"
+          style={{
+            backgroundColor: 'var(--bg-canvas)',
+            borderBottom: '1px solid var(--border-hairline)',
+          }}
+        >
+          <div className="max-w-[1440px] mx-auto px-4 md:px-8 py-3.5 flex items-center justify-between gap-4">
+            {/* Single Unified Settings Button */}
+            <button
+              type="button"
+              onClick={() => setAppearanceOpen(true)}
+              aria-label="الإعدادات"
+              className="tv-focusable inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
+              style={{
+                backgroundColor: 'var(--accent)',
+                color: 'var(--accent-fg)',
+              }}
+            >
+              <Settings className="w-4 h-4" />
+              <span>الإعدادات</span>
+            </button>
+
+            {/* Brand Wordmark & Quiet Reading Location */}
+            <a
+              href="#top"
+              onClick={(e) => {
+                e.preventDefault();
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className="tv-focusable flex items-center gap-3 whitespace-nowrap shrink-0 rounded-md px-1"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              {currentSurahSummary && (
+                <span
+                  className="hidden sm:inline text-xs font-medium tabular-nums"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  {currentSurahSummary.name} · صفحة {formatNum(currentPage)}
+                </span>
+              )}
+              <span className="font-quran text-2xl font-bold">المصحف الرقمي</span>
+            </a>
+          </div>
+        </header>
+
+        {/* Main Reading Canvas */}
+        <main
+          id="top"
+          className={`flex-1 w-full max-w-[1440px] mx-auto px-3 sm:px-5 md:px-8 ${
+            autoScroll ? 'py-3 pb-10' : 'py-5 pb-14'
+          }`}
+        >
+          {/* Silent Continuous Auto-Scroll Banner */}
+          {autoScroll && (
+            <div
+              data-autoscroll-control="true"
+              className="mb-3 max-w-[780px] mx-auto rounded-xl px-5 py-2 flex flex-wrap items-center justify-between gap-4 text-xs md:text-sm"
+              style={{
+                backgroundColor: 'var(--accent-soft)',
+                color: 'var(--text-primary)',
+                border: '1px solid var(--accent)',
+              }}
+            >
+              <span>التمرير التلقائي المستمر — اضغط على أي جزء من الشاشة للتوقف</span>
+              <span className="font-semibold tabular-nums" style={{ color: 'var(--accent)' }}>
+                السرعة {formatNum(speedInfo.clamped)}/{formatNum(10)} ({speedInfo.label})
+              </span>
+            </div>
+          )}
+
+          {/* Quick Resume Last Stopping Point Ribbon */}
+          {!autoScroll && showResumeStrip && stoppingPoint && (
+            <div
+              data-screen-ui="true"
+              className="mb-5 max-w-[780px] mx-auto rounded-xl px-5 py-3 flex flex-wrap items-center justify-between gap-4"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                border: '1px solid var(--border-hairline)',
+              }}
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <BookmarkCheck className="w-5 h-5 shrink-0" style={{ color: 'var(--accent)' }} />
+                <p className="text-sm truncate">
+                  <span style={{ color: 'var(--text-secondary)' }}>آخر نقطة توقف: </span>
+                  <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                    {stoppingPoint.surahName} · الآية{' '}
+                    {formatNum(stoppingPoint.ayahNumberInSurah)} · صفحة{' '}
+                    {formatNum(stoppingPoint.page)}
+                  </span>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleResumeStoppingPoint}
+                className="tv-focusable px-4 py-2 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer"
+                style={{
+                  backgroundColor: 'var(--accent)',
+                  color: 'var(--accent-fg)',
+                }}
+              >
+                العودة إلى نقطة التوقف
+              </button>
+            </div>
+          )}
+
+          {/* Vertical Mushaf Pages Stream (Tafsir hidden from page until requested) */}
+          {loadedPages.length === 0 ? (
+            <div className="max-w-[780px] mx-auto">
+              <MushafPageView
+                pageData={null}
+                loading={loadingPage}
+                error={pageError}
+                fontSize={fontSize}
+                mushafMode={mushafMode}
+                isDarkTheme={isDarkTheme}
+                frameStyle={frameStyle}
+                frameColor={frameColor}
+                highlightedAyahNumber={highlightedAyahNumber}
+                playingAyahNumber={isAudioPlaying ? playingAyah?.number ?? null : null}
+                stoppingPoint={stoppingPoint}
+                bookmarkedNumbers={bookmarkedNumbers}
+                onOpenAyahMenu={openCompactMenuAt}
+                onPlayFromAyah={playAyah}
+                onRetry={loadInitialStream}
+              />
+            </div>
+          ) : (
+            <div className="flex flex-col gap-6">
+              {pageRows.map((row, rowIdx) => (
+                <div
+                  key={row.map((p) => p.page).join('-')}
+                  className={`grid gap-5 items-stretch ${
+                    spreadMode === 2 && row.length === 2
+                      ? 'grid-cols-1 xl:grid-cols-2 max-w-[1400px] mx-auto w-full'
+                      : 'grid-cols-1 max-w-[780px] mx-auto w-full'
+                  }`}
+                >
+                  {row.map((pageItem) => (
+                    <MushafPageView
+                      key={pageItem.page}
+                      pageData={pageItem}
+                      loading={false}
+                      error={null}
+                      fontSize={fontSize}
+                      mushafMode={mushafMode}
+                      isDarkTheme={isDarkTheme}
+                      frameStyle={frameStyle}
+                      frameColor={frameColor}
+                      highlightedAyahNumber={highlightedAyahNumber}
+                      playingAyahNumber={isAudioPlaying ? playingAyah?.number ?? null : null}
+                      stoppingPoint={stoppingPoint}
+                      bookmarkedNumbers={bookmarkedNumbers}
+                      onOpenAyahMenu={openCompactMenuAt}
+                      onPlayFromAyah={playAyah}
+                      onRetry={loadInitialStream}
+                      continuousMode={autoScroll}
+                      isFirstContinuous={rowIdx === 0}
+                      isLastContinuous={rowIdx === pageRows.length - 1}
+                      onPrevPage={() => navigateToPage(pageItem.page - spreadMode)}
+                      onNextPage={() => navigateToPage(pageItem.page + spreadMode)}
+                      hasPrevPage={pageItem.page > 1}
+                      hasNextPage={pageItem.page < 604}
+                    />
+                  ))}
+                </div>
+              ))}
+
+              {loadingNextInStream && (
+                <div className="py-4 text-center text-xs" style={{ color: 'var(--text-secondary)' }}>
+                  جاري تحميل الصفحة التالية...
+                </div>
+              )}
+            </div>
+          )}
+        </main>
+
+        {/* Centered Tafsir Modal Dialog (Only shown when explicitly requested) */}
+        <TafsirPanel
+          open={tafsirOpen}
+          ayah={selectedAyah}
+          tafsirEdition={tafsirEdition}
+          onChangeTafsirEdition={setTafsirEdition}
+          isPlayingThisAyah={playingAyah?.number === selectedAyah?.number}
+          isAudioPlaying={isAudioPlaying}
+          stoppingPoint={stoppingPoint}
+          isBookmarked={selectedAyah ? bookmarkedNumbers.has(selectedAyah.number) : false}
+          onPlayAyah={playAyah}
+          onPauseAudio={pauseAudio}
+          onSaveStoppingPoint={(a) => saveStoppingPoint(a)}
+          onToggleBookmark={handleToggleBookmark}
+          onPrevAyah={handlePrevAyah}
+          onNextAyah={handleNextAyah}
+          onClose={() => setTafsirOpen(false)}
+        />
+
+        {/* Quick Options HUD (optional, opened via Settings if needed) */}
+        <ScreenQuickOptions
+          open={screenOptionsOpen}
+          mushafMode={mushafMode}
+          onToggleMushafMode={() =>
+            setMushafMode((m) => (m === 'classic' ? 'tajweed' : 'classic'))
+          }
+          numeralStyle={numeralStyle}
+          onToggleNumeralStyle={() =>
+            setNumeralStyle((n) => (n === 'arabic' ? 'english' : 'arabic'))
+          }
+          frameStyle={frameStyle}
+          onChangeFrameStyle={setFrameStyle}
+          frameColor={frameColor}
+          onChangeFrameColor={setFrameColor}
+          autoScroll={autoScroll}
+          scrollSpeed={scrollSpeed}
+          fontSize={fontSize}
+          spreadMode={spreadMode}
+          theme={theme}
+          tafsirOpen={tafsirOpen}
+          isAudioPlaying={isAudioPlaying}
+          isFullscreen={isFullscreen}
+          isInstalled={isInstalled}
+          onToggleAutoScroll={() => setAutoScroll((a) => !a)}
+          onChangeScrollSpeed={setScrollSpeed}
+          onChangeFontSize={(delta) =>
+            setFontSize((f) => Math.max(18, Math.min(40, f + delta)))
+          }
+          onToggleSpread={() => setSpreadMode((m) => (m === 1 ? 2 : 1))}
+          onChangeTheme={setTheme}
+          onToggleTafsir={() => {
+            if (!tafsirOpen && !selectedAyah && visibleAyahs[0]) {
+              setSelectedAyah(visibleAyahs[0]);
+            }
+            setTafsirOpen((v) => !v);
+          }}
+          onTogglePlay={handleTogglePlay}
+          onSaveStop={() => {
+            const targetAyah = selectedAyah || playingAyah || visibleAyahs[0];
+            if (targetAyah) saveStoppingPoint(targetAyah);
+          }}
+          onToggleFullscreen={toggleFullscreen}
+          onOpenInstall={() => setInstallOpen(true)}
+          onClose={() => setScreenOptionsOpen(false)}
+        />
+
+        {/* Small Compact Popover Window (Image 2) — Appears when tapping anywhere on screen */}
+        {ayahSaveMenu && (
+          <div
+            data-ayah-save-menu="true"
+            role="dialog"
+            aria-label="خيارات الآية السريعة"
+            className="fixed z-50 w-[276px] rounded-2xl p-3.5 shadow-2xl"
+            style={{
+              top: `${ayahSaveMenu.top}px`,
+              left: `${ayahSaveMenu.left}px`,
+              backgroundColor: 'var(--bg-surface)',
+              border: '1px solid var(--accent)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <div
+              className="flex items-center justify-between gap-2 pb-2.5 mb-2.5 text-xs"
+              style={{ borderBottom: '1px solid var(--border-hairline)' }}
+            >
+              <span className="font-bold truncate" style={{ color: 'var(--accent)' }}>
+                {ayahSaveMenu.ayah.surah.name} · الآية{' '}
+                {formatNum(ayahSaveMenu.ayah.numberInSurah)}
+              </span>
+              <button
+                type="button"
+                onClick={() => setAyahSaveMenu(null)}
+                aria-label="إغلاق"
+                className="p-1 rounded cursor-pointer shrink-0"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => {
+                  saveStoppingPoint(ayahSaveMenu.ayah);
+                  setAyahSaveMenu(null);
+                }}
+                className="tv-focusable w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer text-right"
+                style={{
+                  backgroundColor: 'var(--accent)',
+                  color: 'var(--accent-fg)',
+                }}
+              >
+                <BookmarkCheck className="w-4 h-4 shrink-0" />
+                <span>حفظ نقطة التوقف هنا</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  handleToggleBookmark(ayahSaveMenu.ayah);
+                  setAyahSaveMenu(null);
+                }}
+                className="tv-focusable w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-medium cursor-pointer text-right"
+                style={{
+                  backgroundColor: 'var(--bg-elevated)',
+                  color: 'var(--text-primary)',
+                  border: '1px solid var(--border-hairline)',
+                }}
+              >
+                <Bookmark className="w-4 h-4 shrink-0" />
+                <span>
+                  {bookmarkedNumbers.has(ayahSaveMenu.ayah.number)
+                    ? 'إزالة من العلامات'
+                    : 'إضافة للعلامات المرجعية'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedAyah(ayahSaveMenu.ayah);
+                  setTafsirOpen(true);
+                  setAyahSaveMenu(null);
+                }}
+                className="tv-focusable w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-medium cursor-pointer text-right"
+                style={{
+                  backgroundColor: 'var(--bg-elevated)',
+                  color: 'var(--text-primary)',
+                  border: '1px solid var(--border-hairline)',
+                }}
+              >
+                <BookOpen className="w-4 h-4 shrink-0" />
+                <span>قراءة التفسير</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setAyahSaveMenu(null);
+                  setAutoScroll(true);
+                }}
+                className="tv-focusable w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-medium cursor-pointer text-right"
+                style={{
+                  backgroundColor: 'var(--bg-elevated)',
+                  color: 'var(--text-primary)',
+                  border: '1px solid var(--border-hairline)',
+                }}
+              >
+                <ChevronsDown className="w-4 h-4 shrink-0" />
+                <span>بدء التمرير التلقائي</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  playAyah(ayahSaveMenu.ayah);
+                  setAyahSaveMenu(null);
+                }}
+                className="tv-focusable w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-medium cursor-pointer text-right"
+                style={{
+                  backgroundColor: 'var(--bg-elevated)',
+                  color: 'var(--text-primary)',
+                  border: '1px solid var(--border-hairline)',
+                }}
+              >
+                <Play className="w-4 h-4 shrink-0" />
+                <span>الاستماع للآية</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Feedback Toast */}
+        {toast && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="fixed top-20 left-1/2 -translate-x-1/2 z-50 px-5 py-2.5 rounded-xl text-sm font-medium shadow-xl"
+            style={{
+              backgroundColor: 'var(--accent)',
+              color: 'var(--accent-fg)',
+            }}
+          >
+            {toast}
+          </div>
+        )}
+
+        {/* Modals & Overlays */}
+        <NavigationDrawer
+          open={navOpen}
+          surahs={surahs}
+          currentPage={currentPage}
+          onSelectPage={(page) => navigateToPage(page)}
+          onClose={() => setNavOpen(false)}
+        />
+
+        <AppearanceModal
+          open={appearanceOpen}
+          mushafMode={mushafMode}
+          onChangeMushafMode={setMushafMode}
+          numeralStyle={numeralStyle}
+          onChangeNumeralStyle={setNumeralStyle}
+          frameStyle={frameStyle}
+          onChangeFrameStyle={setFrameStyle}
+          frameColor={frameColor}
+          onChangeFrameColor={setFrameColor}
+          theme={theme}
+          onChangeTheme={setTheme}
+          fontSize={fontSize}
+          onChangeFontSize={(delta) =>
+            setFontSize((f) => Math.max(18, Math.min(40, f + delta)))
+          }
+          spreadMode={spreadMode}
+          onChangeSpreadMode={setSpreadMode}
+          autoScroll={autoScroll}
+          onToggleAutoScroll={() => setAutoScroll((a) => !a)}
+          scrollSpeed={scrollSpeed}
+          onChangeScrollSpeed={setScrollSpeed}
+          reciterId={reciterId}
+          onChangeReciter={setReciterId}
+          tafsirEdition={tafsirEdition}
+          onChangeTafsirEdition={setTafsirEdition}
+          tafsirOpen={tafsirOpen}
+          onToggleTafsir={() => {
+            if (!tafsirOpen && !selectedAyah && visibleAyahs[0]) {
+              setSelectedAyah(visibleAyahs[0]);
+            }
+            setTafsirOpen((v) => !v);
+          }}
+          isAudioPlaying={isAudioPlaying}
+          onTogglePlay={handleTogglePlay}
+          onSaveStop={() => {
+            const targetAyah = selectedAyah || playingAyah || visibleAyahs[0];
+            if (targetAyah) saveStoppingPoint(targetAyah);
+          }}
+          isFullscreen={isFullscreen}
+          onToggleFullscreen={toggleFullscreen}
+          isInstalled={isInstalled}
+          bookmarksCount={bookmarks.length}
+          onOpenNav={() => setNavOpen(true)}
+          onOpenSearch={() => {
+            setSearchInitialQuery('');
+            setSearchOpen(true);
+          }}
+          onOpenBookmarks={() => setBookmarksOpen(true)}
+          onOpenVoice={() => setVoiceOpen(true)}
+          onOpenInstall={() => setInstallOpen(true)}
+          onClose={() => setAppearanceOpen(false)}
+        />
+
+        <SmartSearchModal
+          open={searchOpen}
+          initialQuery={searchInitialQuery}
+          surahs={surahs}
+          currentSurah={currentSurahSummary}
+          onSelectPage={(page) => navigateToPage(page)}
+          onJumpToAyah={handleJumpToAyah}
+          onClose={() => setSearchOpen(false)}
+        />
+
+        <BookmarksModal
+          open={bookmarksOpen}
+          stoppingPoint={stoppingPoint}
+          bookmarks={bookmarks}
+          onResumeStoppingPoint={handleResumeStoppingPoint}
+          onJumpToBookmark={(b) => handleJumpToAyah(b.page, b.globalAyahNumber, false)}
+          onRemoveBookmark={(id) =>
+            setBookmarks((prev) => prev.filter((item) => item.id !== id))
+          }
+          onClose={() => setBookmarksOpen(false)}
+        />
+
+        <VoiceControlOverlay
+          open={voiceOpen}
+          surahs={surahs}
+          onExecuteIntent={executeVoiceIntent}
+          onClose={() => setVoiceOpen(false)}
+        />
+
+        <TVInstallModal
+          open={installOpen}
+          isInstallable={isInstallable}
+          isInstalled={isInstalled}
+          isFullscreen={isFullscreen}
+          platform={platform}
+          onInstall={async () => {
+            const accepted = await installPWA();
+            if (accepted) {
+              showToast('تم تثبيت تطبيق المصحف بنجاح');
+            }
+            return accepted;
+          }}
+          onToggleFullscreen={toggleFullscreen}
+          onClose={() => setInstallOpen(false)}
+        />
+
+        <OfflineIndicator />
+      </div>
+    </NumeralProvider>
+  );
+}

@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0d291f" />
+      <stop offset="100%" stop-color="#05110d" />
+    </linearGradient>
+    <linearGradient id="goldGrad" x1="120" y1="90" x2="392" y2="420" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f5d57a" />
+      <stop offset="50%" stop-color="#e5b84b" />
+      <stop offset="100%" stop-color="#b88924" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="108" fill="url(#bgGrad)" />
+  <rect x="20" y="20" width="472" height="472" rx="92" stroke="url(#goldGrad)" stroke-opacity="0.28" stroke-width="3" />
+  <!-- Rub el Hizb 8-pointed star -->
+  <rect x="136" y="136" width="240" height="240" rx="18" stroke="url(#goldGrad)" stroke-width="10" fill="#0f2c21" fill-opacity="0.7" />
+  <rect x="136" y="136" width="240" height="240" rx="18" transform="rotate(45 256 256)" stroke="url(#goldGrad)" stroke-width="10" fill="#0f2c21" fill-opacity="0.7" />
+  <circle cx="256" cy="256" r="102" fill="#071611" stroke="url(#goldGrad)" stroke-width="4" stroke-opacity="0.75" />
+  <!-- Open Mushaf pages -->
+  <path d="M180 212 C205 204 232 208 256 222 C280 208 307 204 332 212 V304 C307 296 280 300 256 312 C232 300 205 296 180 304 Z" fill="#f6efe0" stroke="url(#goldGrad)" stroke-width="4" stroke-linejoin="round" />
+  <line x1="256" y1="222" x2="256" y2="312" stroke="#b88924" stroke-width="4" />
+  <path d="M196 234 H240 M196 254 H240 M196 274 H236 M272 234 H316 M272 254 H316 M276 274 H316" stroke="#8c5a2b" stroke-width="4.5" stroke-linecap="round" stroke-opacity="0.78" />
+</svg>
