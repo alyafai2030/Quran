@@ -15,7 +15,13 @@ export type MushafMode = 'classic' | 'tajweed' | 'dar-marifah';
 
 export type NumeralStyle = 'arabic' | 'english';
 
-export type FrameStyle = 'none' | 'classic' | 'ornate';
+export type FrameStyle =
+  | 'none'
+  | 'classic'
+  | 'ornate'
+  | 'mosaic-border'
+  | 'navy-scroll'
+  | 'classic-vector';
 
 export type FrameColorId =
   | 'gold'

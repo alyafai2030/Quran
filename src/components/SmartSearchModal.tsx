@@ -68,7 +68,7 @@ export const SmartSearchModal: React.FC<SmartSearchModalProps> = ({
     const pageRegexMatch = raw.match(/^(?:صفحة|صفحه|ص)?\s*(\d{1,3})$/);
     if (pageRegexMatch) {
       const n = Number(pageRegexMatch[1]);
-      if (n >= 1 && n <= 604) {
+      if (n >= 1 && n <= 605) {
         pageNumber = n;
       }
     }
@@ -528,7 +528,7 @@ export const SmartSearchModal: React.FC<SmartSearchModalProps> = ({
             !directAyahMatch &&
             !error && (
               <p className="text-center py-10 text-sm" style={{ color: 'var(--text-secondary)' }}>
-                لم يتم العثور على نتائج مطابقة. يمكنك البحث برقم الصفحة ({formatNum(1)}-{formatNum(604)}) أو اسم السورة أو
+                لم يتم العثور على نتائج مطابقة. يمكنك البحث برقم الصفحة ({formatNum(1)}-{formatNum(605)}) أو اسم السورة أو
                 رقم الآية.
               </p>
             )}

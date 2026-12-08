@@ -197,6 +197,15 @@ export async function fetchMushafPage(
   tafsir: string,
   includeTajweed: boolean
 ): Promise<MushafPageData> {
+  if (pageNum === 605) {
+    return {
+      page: 605,
+      reciter,
+      tafsirEdition: tafsir,
+      ayahs: [],
+    };
+  }
+
   const cacheKey = `${pageNum}|${reciter}|${tafsir}|${includeTajweed ? 1 : 0}`;
   const memCached = pageCache.get(cacheKey);
   if (memCached) return memCached;

@@ -131,10 +131,18 @@ export const VoiceControlOverlay: React.FC<VoiceControlOverlayProps> = ({
 
     const norm = normalizeArabicText(t);
 
+    if (norm.includes('دعاء') && (norm.includes('ختم') || norm.includes('الختم'))) {
+      return {
+        action: 'navigate_page',
+        pageNumber: 605,
+        spokenFeedback: 'تم الانتقال إلى دعاء ختم القرآن الكريم صفحة 605',
+      };
+    }
+
     // Page navigation: "صفحة 255" / "افتح صفحة 255"
     const pageMatch = norm.match(/(?:صفحه|صفحة)\s+(\d{1,3})/);
     if (pageMatch) {
-      const p = Math.max(1, Math.min(604, Number(pageMatch[1])));
+      const p = Math.max(1, Math.min(605, Number(pageMatch[1])));
       return {
         action: 'navigate_page',
         pageNumber: p,

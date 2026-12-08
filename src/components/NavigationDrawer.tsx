@@ -202,40 +202,61 @@ export const NavigationDrawer: React.FC<NavigationDrawerProps> = ({
           )}
 
           {tab === 'page' && (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                const target = Math.max(1, Math.min(604, Number(pageInput) || 1));
-                onSelectPage(target);
-                onClose();
-              }}
-              className="flex flex-col sm:flex-row items-center gap-4 max-w-md mx-auto py-8"
-            >
-              <input
-                type="number"
-                min={1}
-                max={604}
-                value={pageInput}
-                onChange={(e) => setPageInput(e.target.value)}
-                aria-label="رقم الصفحة من 1 إلى 604"
-                className="tv-focusable w-full px-4 py-3 rounded-xl text-lg tabular-nums text-center"
+            <div className="max-w-md mx-auto py-8 space-y-4">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const target = Math.max(1, Math.min(605, Number(pageInput) || 1));
+                  onSelectPage(target);
+                  onClose();
+                }}
+                className="flex flex-col sm:flex-row items-center gap-4"
+              >
+                <input
+                  type="number"
+                  min={1}
+                  max={605}
+                  value={pageInput}
+                  onChange={(e) => setPageInput(e.target.value)}
+                  aria-label="رقم الصفحة من 1 إلى 605"
+                  className="tv-focusable w-full px-4 py-3 rounded-xl text-lg tabular-nums text-center"
+                  style={{
+                    backgroundColor: 'var(--bg-elevated)',
+                    color: 'var(--text-primary)',
+                    border: '1px solid var(--border-hairline)',
+                  }}
+                />
+                <button
+                  type="submit"
+                  className="tv-focusable px-6 py-3 rounded-xl text-sm font-semibold whitespace-nowrap cursor-pointer w-full sm:w-auto"
+                  style={{
+                    backgroundColor: 'var(--accent)',
+                    color: 'var(--accent-fg)',
+                  }}
+                >
+                  انتقال للصفحة
+                </button>
+              </form>
+
+              <button
+                type="button"
+                onClick={() => {
+                  onSelectPage(605);
+                  onClose();
+                }}
+                className="tv-focusable w-full flex items-center justify-between px-4 py-3 rounded-xl text-sm font-semibold cursor-pointer"
                 style={{
                   backgroundColor: 'var(--bg-elevated)',
-                  color: 'var(--text-primary)',
+                  color: 'var(--accent)',
                   border: '1px solid var(--border-hairline)',
                 }}
-              />
-              <button
-                type="submit"
-                className="tv-focusable px-6 py-3 rounded-xl text-sm font-semibold whitespace-nowrap cursor-pointer w-full sm:w-auto"
-                style={{
-                  backgroundColor: 'var(--accent)',
-                  color: 'var(--accent-fg)',
-                }}
               >
-                انتقال للصفحة
+                <span>دعاء ختم القرآن الكريم</span>
+                <span className="text-xs tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                  صفحة {formatNum(605)}
+                </span>
               </button>
-            </form>
+            </div>
           )}
         </div>
       </div>

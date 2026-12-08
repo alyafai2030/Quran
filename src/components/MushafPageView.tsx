@@ -1,5 +1,4 @@
 import React, { useMemo } from 'react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type {
   AyahItem,
   FrameColorId,
@@ -12,13 +11,18 @@ import { FRAME_COLOR_OPTIONS, splitBismillah } from '../data/quranConfig';
 import { useNumeralFormat } from '../context/NumeralContext';
 import { useMadinahPageFont } from '../data/madinahFontLoader';
 import {
-  DAR_MARIFAH_LEGEND_ITEMS,
   DAR_MARIFAH_RULES,
   normalizeUthmaniGlyphs,
   parseTajweedText,
-  TAJWEED_LEGEND_ITEMS,
   TAJWEED_RULES,
 } from '../data/tajweedParser';
+import {
+  ImageMushafFrame,
+  type ImageFrameVariant,
+  MushafOrnateFrame,
+} from './MushafOrnateFrame';
+import { OpeningMushafPage } from './OpeningMushafPage';
+import { KhatmQuranDuaSection } from './KhatmQuranDuaSection';
 
 interface MushafPageViewProps {
   pageData: MushafPageData | null;
@@ -39,10 +43,6 @@ interface MushafPageViewProps {
   continuousMode?: boolean;
   isFirstContinuous?: boolean;
   isLastContinuous?: boolean;
-  onPrevPage?: () => void;
-  onNextPage?: () => void;
-  hasPrevPage?: boolean;
-  hasNextPage?: boolean;
 }
 
 const CornerOrnament: React.FC<{ color: string; positionClass: string; rotateDeg: number }> = ({
@@ -168,69 +168,84 @@ const AyahRosetteFallback: React.FC<{
   highlight: boolean;
   hasSajda?: boolean;
   isDarMarifah?: boolean;
-}> = ({ label, color, highlight, hasSajda, isDarMarifah = false }) => (
-  <span
-    className="relative inline-flex items-center justify-center align-middle mx-1 select-none"
-    style={{
-      width: '1.38em',
-      height: '1.38em',
-      fontSize: '0.68em',
-      verticalAlign: 'middle',
-      color: isDarMarifah ? '#ffffff' : color,
-    }}
-  >
-    <svg
-      aria-hidden="true"
-      viewBox="0 0 40 40"
-      className="absolute inset-0 w-full h-full pointer-events-none"
-      fill="none"
+}> = ({ label, color, highlight, hasSajda, isDarMarifah = false }) => {
+  const charCount = label.length + (hasSajda ? 1 : 0);
+  const digitFontSize =
+    charCount >= 4
+      ? '0.31em'
+      : charCount === 3
+      ? '0.37em'
+      : charCount === 2
+      ? '0.46em'
+      : '0.56em';
+
+  return (
+    <span
+      className="relative inline-flex items-center justify-center align-middle mx-1 select-none"
+      style={{
+        width: '1.38em',
+        height: '1.38em',
+        fontSize: '0.68em',
+        verticalAlign: 'middle',
+        color: isDarMarifah ? '#ffffff' : color,
+      }}
     >
-      {isDarMarifah ? (
-        <>
-          <circle
-            cx="20"
-            cy="20"
-            r="16"
-            fill={highlight ? '#991b1b' : '#1d4ed8'}
-            stroke="#c59b27"
-            strokeWidth="2.2"
-          />
-          <circle
-            cx="20"
-            cy="20"
-            r="12.5"
-            stroke="#fde68a"
-            strokeWidth="0.9"
-            strokeOpacity="0.9"
-          />
-        </>
-      ) : (
-        <>
-          <circle
-            cx="20"
-            cy="20"
-            r="15.5"
-            stroke="currentColor"
-            strokeWidth="1.6"
-            fill={highlight ? 'var(--accent-soft)' : 'none'}
-          />
-          <circle
-            cx="20"
-            cy="20"
-            r="12"
-            stroke="currentColor"
-            strokeWidth="0.9"
-            strokeOpacity="0.65"
-          />
-        </>
-      )}
-    </svg>
-    <span className="relative z-10 font-ui font-bold leading-none tabular-nums pt-[0.06em]">
-      {label}
-      {hasSajda ? '۩' : ''}
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 40 40"
+        className="absolute inset-0 w-full h-full pointer-events-none"
+        fill="none"
+      >
+        {isDarMarifah ? (
+          <>
+            <circle
+              cx="20"
+              cy="20"
+              r="16"
+              fill={highlight ? '#991b1b' : '#1d4ed8'}
+              stroke="#c59b27"
+              strokeWidth="2.2"
+            />
+            <circle
+              cx="20"
+              cy="20"
+              r="12.5"
+              stroke="#fde68a"
+              strokeWidth="0.9"
+              strokeOpacity="0.9"
+            />
+          </>
+        ) : (
+          <>
+            <circle
+              cx="20"
+              cy="20"
+              r="15.5"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              fill={highlight ? 'var(--accent-soft)' : 'none'}
+            />
+            <circle
+              cx="20"
+              cy="20"
+              r="12"
+              stroke="currentColor"
+              strokeWidth="0.9"
+              strokeOpacity="0.65"
+            />
+          </>
+        )}
+      </svg>
+      <span
+        className="relative z-10 font-ui font-bold leading-none tabular-nums tracking-tight whitespace-nowrap pt-[0.04em]"
+        style={{ fontSize: digitFontSize }}
+      >
+        {label}
+        {hasSajda ? '۩' : ''}
+      </span>
     </span>
-  </span>
-);
+  );
+};
 
 export const MushafPageView: React.FC<MushafPageViewProps> = ({
   pageData,
@@ -251,10 +266,6 @@ export const MushafPageView: React.FC<MushafPageViewProps> = ({
   continuousMode = false,
   isFirstContinuous = true,
   isLastContinuous = true,
-  onPrevPage,
-  onNextPage,
-  hasPrevPage = false,
-  hasNextPage = false,
 }) => {
   const { formatNum } = useNumeralFormat();
   const { ready: qcfFontReady, fontFamily: qcfFontFamily } = useMadinahPageFont(
@@ -322,7 +333,8 @@ export const MushafPageView: React.FC<MushafPageViewProps> = ({
     );
   }
 
-  if (!pageData || pageData.ayahs.length === 0) {
+  const isKhatmPage = pageData?.page === 605;
+  if (!pageData || (!isKhatmPage && pageData.ayahs.length === 0)) {
     return null;
   }
 
@@ -330,14 +342,54 @@ export const MushafPageView: React.FC<MushafPageViewProps> = ({
   const uniqueSurahs = Array.from(
     new Map(pageData.ayahs.map((a) => [a.surah.number, a.surah])).values()
   );
-  const headerSurahNames = uniqueSurahs.map((s) => s.name).join(' — ');
+  const headerSurahNames = isKhatmPage
+    ? 'دعاء ختم القرآن الكريم'
+    : uniqueSurahs.map((s) => s.name).join(' — ');
   const isOpeningPage = pageData.page === 1 || pageData.page === 2;
+  if (isOpeningPage) {
+    return (
+      <OpeningMushafPage
+        pageData={pageData}
+        mushafMode={mushafMode}
+        isDarkTheme={isDarkTheme}
+        highlightedAyahNumber={highlightedAyahNumber}
+        playingAyahNumber={playingAyahNumber}
+        stoppingPoint={stoppingPoint}
+        bookmarkedNumbers={bookmarkedNumbers}
+        onOpenAyahMenu={onOpenAyahMenu}
+        onPlayFromAyah={onPlayFromAyah}
+        continuousMode={continuousMode}
+        isFirstContinuous={isFirstContinuous}
+        isLastContinuous={isLastContinuous}
+      />
+    );
+  }
   const isDarMarifah = mushafMode === 'dar-marifah';
   const activeRules = isDarMarifah ? DAR_MARIFAH_RULES : TAJWEED_RULES;
-  const activeLegendItems = isDarMarifah ? DAR_MARIFAH_LEGEND_ITEMS : TAJWEED_LEGEND_ITEMS;
 
-  const outerFrameStyle: React.CSSProperties = isDarMarifah
-    ? isOpeningPage
+  const useOrnateMushafFrame = frameStyle === 'ornate';
+  const isImageFrame =
+    frameStyle === 'mosaic-border' ||
+    frameStyle === 'navy-scroll' ||
+    frameStyle === 'classic-vector';
+  const hasRichFrame = useOrnateMushafFrame || isImageFrame;
+
+  const outerFrameStyle: React.CSSProperties = hasRichFrame
+    ? {
+        backgroundColor: isDarMarifah && !isDarkTheme ? '#fcf7e8' : 'var(--bg-elevated)',
+        color: isDarMarifah && !isDarkTheme ? '#1c1917' : 'var(--text-primary)',
+        boxShadow: isDarkTheme
+          ? '0 10px 28px rgba(0, 0, 0, 0.38)'
+          : '0 8px 24px rgba(12, 42, 99, 0.08)',
+      }
+    : isDarMarifah
+    ? frameStyle === 'none'
+      ? {
+          backgroundColor: isDarkTheme ? 'var(--bg-elevated)' : '#fcf7e8',
+          color: isDarkTheme ? 'var(--text-primary)' : '#1c1917',
+          border: '1px solid var(--border-hairline)',
+        }
+      : isOpeningPage
       ? {
           backgroundColor: isDarkTheme ? 'var(--bg-elevated)' : '#fcf7e8',
           color: isDarkTheme ? 'var(--text-primary)' : '#1c1917',
@@ -371,7 +423,9 @@ export const MushafPageView: React.FC<MushafPageViewProps> = ({
         boxShadow: `inset 0 0 0 4px var(--bg-elevated), inset 0 0 0 5.5px ${frameHex}88`,
       };
 
-  const radiusClass = continuousMode
+  const radiusClass = hasRichFrame
+    ? 'rounded-[2px]'
+    : continuousMode
     ? `${isFirstContinuous ? 'rounded-t-xl' : 'rounded-t-none'} ${
         isLastContinuous ? 'rounded-b-xl' : 'rounded-b-none'
       }`
@@ -379,7 +433,9 @@ export const MushafPageView: React.FC<MushafPageViewProps> = ({
 
   const overlapClass =
     continuousMode && !isFirstContinuous
-      ? frameStyle === 'none'
+      ? hasRichFrame
+        ? 'mt-0'
+        : frameStyle === 'none'
         ? '-mt-px'
         : '-mt-[2px]'
       : '';
@@ -393,11 +449,19 @@ export const MushafPageView: React.FC<MushafPageViewProps> = ({
     <article
       data-mushaf-page={pageData.page}
       aria-label={`صفحة ${pageData.page}`}
-      className={`relative flex flex-col justify-between transition-colors ${radiusClass} ${overlapClass} ${
+      className={`relative flex flex-col justify-between transition-colors ${
+        hasRichFrame ? 'overflow-hidden' : ''
+      } ${radiusClass} ${overlapClass} ${
         continuousMode
-          ? frameStyle === 'none' && !isDarMarifah
+          ? hasRichFrame
+            ? `${isFirstContinuous ? 'pt-10' : 'pt-5'} ${isLastContinuous ? 'pb-10' : 'pb-4'} px-9 md:px-12 min-h-0`
+            : frameStyle === 'none' && !isDarMarifah
             ? `${isFirstContinuous ? 'pt-5' : 'pt-4'} ${isLastContinuous ? 'pb-5' : 'pb-3'} px-5 md:px-9 min-h-0`
             : `${isFirstContinuous ? 'pt-7' : 'pt-5'} ${isLastContinuous ? 'pb-7' : 'pb-4'} px-7 md:px-11 min-h-0`
+          : hasRichFrame
+          ? isOpeningPage
+            ? 'min-h-[640px] px-10 py-11 md:px-14 md:py-12'
+            : 'min-h-[640px] px-9 py-10 md:px-12 md:py-11'
           : (isOpeningPage && (frameStyle !== 'none' || isDarMarifah))
           ? 'min-h-[640px] px-9 py-9 md:px-16 md:py-12'
           : frameStyle === 'none' && !isDarMarifah
@@ -406,19 +470,38 @@ export const MushafPageView: React.FC<MushafPageViewProps> = ({
       }`}
       style={outerFrameStyle}
     >
-      {/* Ornate Islamic Geometric Corner Ornaments */}
-      {(frameStyle === 'ornate' || isDarMarifah) && (
+      {/* Geometric Islamic Page Border (matches Pinterest reference when frameStyle === 'ornate') */}
+      {useOrnateMushafFrame && (
+        <MushafOrnateFrame
+          isDarkTheme={isDarkTheme}
+          showTop={!continuousMode || isFirstContinuous}
+          showBottom={!continuousMode || isLastContinuous}
+        />
+      )}
+
+      {/* User-downloaded Islamic Image Border Variants */}
+      {isImageFrame && (
+        <ImageMushafFrame
+          variant={frameStyle as ImageFrameVariant}
+          isDarkTheme={isDarkTheme}
+          showTop={!continuousMode || isFirstContinuous}
+          showBottom={!continuousMode || isLastContinuous}
+        />
+      )}
+
+      {/* Corner Ornaments for Classic Dar Al-Ma'rifah double border */}
+      {!hasRichFrame && isDarMarifah && frameStyle === 'classic' && (
         <>
           {(!continuousMode || isFirstContinuous) && (
             <>
               <CornerOrnament
-                color={isDarMarifah ? '#c59b27' : frameHex}
-                positionClass={isDarMarifah ? 'top-4 right-4' : 'top-2 right-2'}
+                color="#c59b27"
+                positionClass="top-4 right-4"
                 rotateDeg={90}
               />
               <CornerOrnament
-                color={isDarMarifah ? '#c59b27' : frameHex}
-                positionClass={isDarMarifah ? 'top-4 left-4' : 'top-2 left-2'}
+                color="#c59b27"
+                positionClass="top-4 left-4"
                 rotateDeg={0}
               />
             </>
@@ -426,13 +509,13 @@ export const MushafPageView: React.FC<MushafPageViewProps> = ({
           {(!continuousMode || isLastContinuous) && (
             <>
               <CornerOrnament
-                color={isDarMarifah ? '#c59b27' : frameHex}
-                positionClass={isDarMarifah ? 'bottom-4 right-4' : 'bottom-2 right-2'}
+                color="#c59b27"
+                positionClass="bottom-4 right-4"
                 rotateDeg={180}
               />
               <CornerOrnament
-                color={isDarMarifah ? '#c59b27' : frameHex}
-                positionClass={isDarMarifah ? 'bottom-4 left-4' : 'bottom-2 left-2'}
+                color="#c59b27"
+                positionClass="bottom-4 left-4"
                 rotateDeg={270}
               />
             </>
@@ -477,13 +560,23 @@ export const MushafPageView: React.FC<MushafPageViewProps> = ({
               backgroundColor: 'var(--bg-surface)',
             }}
           >
-            الجزء {formatNum(firstAyah.juz)}
+            {isKhatmPage ? `صفحة ${formatNum(605)}` : `الجزء ${formatNum(firstAyah?.juz ?? 30)}`}
           </span>
         </header>
       )}
 
-      {/* Mushaf Body: Authentic 15-Line Madinah Layout (QCF V1) or Tajweed/Offline Fallback */}
-      {useMadinahLines && pageData.madinahLines ? (
+      {/* Mushaf Body: Standalone Page 605 (Khatm Dua), 15-Line Madinah Layout, or Tajweed Fallback */}
+      {isKhatmPage ? (
+        <div className="flex-1 flex flex-col justify-center">
+          <KhatmQuranDuaSection
+            fontSize={fontSize}
+            frameStyle={frameStyle}
+            frameHex={frameHex}
+            isDarMarifah={isDarMarifah}
+            isDarkTheme={isDarkTheme}
+          />
+        </div>
+      ) : useMadinahLines && pageData.madinahLines ? (
         <div
           dir="rtl"
           className={`flex-1 flex flex-col ${
@@ -764,45 +857,9 @@ export const MushafPageView: React.FC<MushafPageViewProps> = ({
         </div>
       )}
 
-      {/* Optional Tajweed Legend when Colored Tajweed or Dar Al-Marifah mode is active */}
-      {(mushafMode === 'tajweed' || mushafMode === 'dar-marifah') &&
-        (!continuousMode || isLastContinuous) && (
-          <div
-            aria-label="دليل ألوان التجويد"
-            className={`mt-5 pt-3 grid gap-x-3 gap-y-1.5 text-[11px] font-ui ${
-              isDarMarifah ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-2 sm:grid-cols-4'
-            }`}
-            style={{
-              borderTop: isDarMarifah
-                ? '1px solid #c59b2766'
-                : frameStyle === 'none'
-                ? '1px solid var(--border-hairline)'
-                : `1px solid ${frameHex}55`,
-            }}
-          >
-            {activeLegendItems.map((item) => (
-              <span
-                key={item.code}
-                className="inline-flex items-center gap-1.5"
-                style={{ color: isDarMarifah && !isDarkTheme ? '#57534e' : 'var(--text-secondary)' }}
-              >
-                <span
-                  className="w-2.5 h-2.5 rounded-full shrink-0"
-                  style={{
-                    backgroundColor: isDarkTheme ? item.darkColor : item.lightColor,
-                  }}
-                />
-                <span className="truncate">{item.title}</span>
-              </span>
-            ))}
-          </div>
-        )}
-
-      {/* Bottom Madinah Mushaf Page Number Footer */}
+      {/* Bottom Centered Mushaf Page Number Footer */}
       <footer
-        className={`flex items-center gap-4 text-xs ${
-          continuousMode ? 'pt-3 mt-3 justify-center' : 'justify-between pt-3 mt-4'
-        }`}
+        className="flex items-center justify-center pt-3 mt-4 text-xs"
         style={{
           borderTop:
             frameStyle === 'none'
@@ -811,59 +868,12 @@ export const MushafPageView: React.FC<MushafPageViewProps> = ({
           color: 'var(--text-muted)',
         }}
       >
-        {continuousMode ? (
-          <span
-            className="font-quran tabular-nums text-base md:text-lg font-bold"
-            style={{ color: 'var(--text-primary)' }}
-          >
-            {formatNum(pageData.page)}
-          </span>
-        ) : (
-          <>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onPrevPage?.();
-              }}
-              disabled={!hasPrevPage || !onPrevPage}
-              className="tv-focusable inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer disabled:opacity-30"
-              style={{
-                backgroundColor: 'var(--bg-surface)',
-                color: 'var(--text-primary)',
-                border: '1px solid var(--border-hairline)',
-              }}
-            >
-              <ChevronRight className="w-3.5 h-3.5" />
-              <span>السابقة</span>
-            </button>
-
-            <span
-              className="font-quran tabular-nums text-base md:text-lg font-bold px-3"
-              style={{ color: 'var(--text-primary)' }}
-            >
-              {formatNum(pageData.page)}
-            </span>
-
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onNextPage?.();
-              }}
-              disabled={!hasNextPage || !onNextPage}
-              className="tv-focusable inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer disabled:opacity-30"
-              style={{
-                backgroundColor: 'var(--bg-surface)',
-                color: 'var(--text-primary)',
-                border: '1px solid var(--border-hairline)',
-              }}
-            >
-              <span>التالية</span>
-              <ChevronLeft className="w-3.5 h-3.5" />
-            </button>
-          </>
-        )}
+        <span
+          className="font-quran tabular-nums text-base md:text-lg font-bold"
+          style={{ color: 'var(--text-primary)' }}
+        >
+          {formatNum(pageData.page)}
+        </span>
       </footer>
     </article>
   );

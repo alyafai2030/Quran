@@ -1,4 +1,4 @@
-import type { NumeralStyle, ThemeId } from '../types/quran';
+import type { FrameStyle, NumeralStyle, ThemeId } from '../types/quran';
 
 export interface ThemeOption {
   id: ThemeId;
@@ -211,11 +211,29 @@ export function getScrollSpeedInfo(speed: number): {
   return { clamped, pxPerSecond, approxSecondsPerPage, label };
 }
 
-export const FRAME_STYLE_OPTIONS: Array<{
-  id: 'none' | 'classic' | 'ornate';
+export interface FrameStyleOption {
+  id: FrameStyle;
   name: string;
-}> = [
+  previewImage?: string;
+}
+
+export const FRAME_STYLE_OPTIONS: FrameStyleOption[] = [
   { id: 'ornate', name: 'برواز إسلامي مزخرف' },
+  {
+    id: 'mosaic-border',
+    name: 'برواز المصحف الملون',
+    previewImage: 'assets/aistudio/______8a275ebd.jpeg',
+  },
+  {
+    id: 'navy-scroll',
+    name: 'برواز الزخارف الكحلية',
+    previewImage: 'assets/aistudio/826269862912754256__2__5ea86916.jpeg',
+  },
+  {
+    id: 'classic-vector',
+    name: 'برواز النخبة الكلاسيكي',
+    previewImage: 'assets/aistudio/Islamic_Border_Vector_for_Elegant_Wedding_Invitations_0e4fd1e7.jpeg',
+  },
   { id: 'classic', name: 'برواز مزدوج بسيط' },
   { id: 'none', name: 'بدون برواز' },
 ];

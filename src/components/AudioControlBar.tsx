@@ -124,7 +124,7 @@ export const AudioControlBar: React.FC<AudioControlBarProps> = ({
               style={{ color: 'var(--text-secondary)' }}
             >
               {toArabicDigits(currentPage)}
-              {spreadMode === 2 && currentPage < 604
+              {spreadMode === 2 && currentPage < 605
                 ? ` - ${toArabicDigits(currentPage + 1)}`
                 : ''}
             </span>
@@ -132,7 +132,7 @@ export const AudioControlBar: React.FC<AudioControlBarProps> = ({
             <button
               type="button"
               onClick={onNextPage}
-              disabled={currentPage >= 604}
+              disabled={currentPage >= 605}
               aria-label="الصفحة التالية"
               className="tv-focusable inline-flex items-center gap-1 px-3 py-2 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer disabled:opacity-40"
               style={{

@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BookMarked,
   BookOpen,
   Bookmark,
   BookmarkCheck,
   ChevronsDown,
+  LocateFixed,
   Play,
   Search,
   Settings,
@@ -104,7 +106,15 @@ export default function App() {
   );
   const [frameStyle, setFrameStyle] = useState<FrameStyle>(() => {
     const saved = readStorage<string>(STORAGE_KEYS.frameStyle, 'ornate');
-    return saved === 'none' || saved === 'classic' || saved === 'ornate' ? saved : 'ornate';
+    const valid: FrameStyle[] = [
+      'none',
+      'classic',
+      'ornate',
+      'mosaic-border',
+      'navy-scroll',
+      'classic-vector',
+    ];
+    return valid.includes(saved as FrameStyle) ? (saved as FrameStyle) : 'ornate';
   });
   const [frameColor, setFrameColor] = useState<FrameColorId>(() =>
     readStorage(STORAGE_KEYS.frameColor, 'emerald')
@@ -128,11 +138,11 @@ export default function App() {
   );
   const [currentPage, setCurrentPage] = useState<number>(() => {
     const saved = readStorage(STORAGE_KEYS.currentPage, 1);
-    return Math.max(1, Math.min(604, Math.round(saved) || 1));
+    return Math.max(1, Math.min(605, Math.round(saved) || 1));
   });
   const [anchorPage, setAnchorPage] = useState<number>(() => {
     const saved = readStorage(STORAGE_KEYS.currentPage, 1);
-    return Math.max(1, Math.min(604, Math.round(saved) || 1));
+    return Math.max(1, Math.min(605, Math.round(saved) || 1));
   });
   const [stoppingPoint, setStoppingPoint] = useState<StoppingPoint | null>(() =>
     readStorage(STORAGE_KEYS.stoppingPoint, null)
@@ -304,7 +314,7 @@ export default function App() {
 
   // Explicit navigation helper (resets vertical stream to target page)
   const navigateToPage = useCallback((page: number) => {
-    const clamped = Math.max(1, Math.min(604, page));
+    const clamped = Math.max(1, Math.min(605, page));
     setAnchorPage(clamped);
     setCurrentPage(clamped);
     setAyahSaveMenu(null);
@@ -322,7 +332,7 @@ export default function App() {
         fetchMushafPage(anchorPage, reciterId, tafsirEdition, includeTajweed),
       ];
 
-      if (spreadMode === 2 && anchorPage < 604) {
+      if (spreadMode === 2 && anchorPage < 605) {
         requests.push(
           fetchMushafPage(anchorPage + 1, reciterId, tafsirEdition, includeTajweed)
         );
@@ -333,6 +343,7 @@ export default function App() {
 
       const combined = initialBatch.flatMap((p) => p.ayahs);
       setSelectedAyah((prev) => {
+        if (combined.length === 0) return prev;
         if (!prev) return combined[0] || null;
         return combined.find((a) => a.number === prev.number) || combined[0] || null;
       });
@@ -381,14 +392,14 @@ export default function App() {
     if (existing.length === 0) return;
 
     const lastPage = existing[existing.length - 1].page;
-    if (lastPage >= 604) return;
+    if (lastPage >= 605) return;
 
     loadingStreamNextRef.current = true;
     setLoadingNextInStream(true);
     try {
       const includeTajweed = mushafMode === 'tajweed' || mushafMode === 'dar-marifah';
       const nextPagesToFetch: number[] = [lastPage + 1];
-      if (spreadModeRef.current === 2 && lastPage + 2 <= 604) {
+      if (spreadModeRef.current === 2 && lastPage + 2 <= 605) {
         nextPagesToFetch.push(lastPage + 2);
       }
 
@@ -472,7 +483,7 @@ export default function App() {
   useEffect(() => {
     if (loadingPage || loadedPages.length === 0) return;
     const expectedMin = spreadMode === 2 ? 4 : 2;
-    if (loadedPages.length < expectedMin && loadedPages[loadedPages.length - 1].page < 604) {
+    if (loadedPages.length < expectedMin && loadedPages[loadedPages.length - 1].page < 605) {
       const timer = window.setTimeout(() => {
         appendNextStreamPage();
       }, 250);
@@ -852,7 +863,7 @@ export default function App() {
   ]);
 
   const handleNextPage = useCallback(() => {
-    navigateToPage(Math.min(604, currentPage + spreadMode));
+    navigateToPage(Math.min(605, currentPage + spreadMode));
   }, [currentPage, spreadMode, navigateToPage]);
 
   const handlePrevPage = useCallback(() => {
@@ -864,7 +875,7 @@ export default function App() {
     (ayah: AyahItem, clientX: number, clientY: number) => {
       setSelectedAyah(ayah);
       const menuWidth = 276;
-      const menuHeight = 390;
+      const menuHeight = 432;
       const x = clientX > 0 ? clientX : window.innerWidth / 2;
       const y = clientY > 0 ? clientY : window.innerHeight / 2;
 
@@ -874,8 +885,8 @@ export default function App() {
       );
       const top =
         y + menuHeight + 16 > window.innerHeight
-          ? Math.max(16, y - menuHeight - 10)
-          : Math.max(16, y + 10);
+          ? Math.max(12, window.innerHeight - menuHeight - 12)
+          : Math.max(12, y + 10);
 
       setAyahSaveMenu({ ayah, top, left });
     },
@@ -998,11 +1009,11 @@ export default function App() {
           loadedPagesRef.current[loadedPagesRef.current.length - 1]?.page ??
           currentPageRef.current;
 
-        if (remaining < 1400 && lastLoadedPage < 604) {
+        if (remaining < 1400 && lastLoadedPage < 605) {
           appendNextStreamPage();
         }
 
-        if (remaining <= 2 && lastLoadedPage >= 604 && !loadingStreamNextRef.current) {
+        if (remaining <= 2 && lastLoadedPage >= 605 && !loadingStreamNextRef.current) {
           stopped = true;
           setAutoScroll(false);
           showToast('تم الوصول إلى نهاية المصحف الشريف');
@@ -1069,6 +1080,8 @@ export default function App() {
       const nearest = findNearestAyahForPoint(e.clientY);
       if (nearest) {
         openCompactMenuAt(nearest, e.clientX, e.clientY);
+      } else if (currentPageRef.current === 605) {
+        setScreenOptionsOpen(true);
       }
     },
     [autoScroll, ayahSaveMenu, findNearestAyahForPoint, openCompactMenuAt]
@@ -1356,54 +1369,6 @@ export default function App() {
   return (
     <NumeralProvider numeralStyle={numeralStyle}>
       <div className="min-h-screen flex flex-col select-none md:select-text" onClick={handleScreenAreaClick}>
-        {/* Top Bar Contract */}
-        <header
-          data-screen-ui="true"
-          className="sticky top-0 z-40 backdrop-blur-md"
-          style={{
-            backgroundColor: 'var(--bg-canvas)',
-            borderBottom: '1px solid var(--border-hairline)',
-          }}
-        >
-          <div className="max-w-[1440px] mx-auto px-4 md:px-8 py-3.5 flex items-center justify-between gap-4">
-            {/* Single Unified Settings Button */}
-            <button
-              type="button"
-              onClick={() => setAppearanceOpen(true)}
-              aria-label="الإعدادات"
-              className="tv-focusable inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
-              style={{
-                backgroundColor: 'var(--accent)',
-                color: 'var(--accent-fg)',
-              }}
-            >
-              <Settings className="w-4 h-4" />
-              <span>الإعدادات</span>
-            </button>
-
-            {/* Brand Wordmark & Quiet Reading Location */}
-            <a
-              href="#top"
-              onClick={(e) => {
-                e.preventDefault();
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
-              className="tv-focusable flex items-center gap-3 whitespace-nowrap shrink-0 rounded-md px-1"
-              style={{ color: 'var(--text-primary)' }}
-            >
-              {currentSurahSummary && (
-                <span
-                  className="hidden sm:inline text-xs font-medium tabular-nums"
-                  style={{ color: 'var(--text-secondary)' }}
-                >
-                  {currentSurahSummary.name} · صفحة {formatNum(currentPage)}
-                </span>
-              )}
-              <span className="font-quran text-2xl font-bold">المصحف الرقمي</span>
-            </a>
-          </div>
-        </header>
-
         {/* Main Reading Canvas */}
         <main
           id="top"
@@ -1517,10 +1482,6 @@ export default function App() {
                       continuousMode={autoScroll}
                       isFirstContinuous={rowIdx === 0}
                       isLastContinuous={rowIdx === pageRows.length - 1}
-                      onPrevPage={() => navigateToPage(pageItem.page - spreadMode)}
-                      onNextPage={() => navigateToPage(pageItem.page + spreadMode)}
-                      hasPrevPage={pageItem.page > 1}
-                      hasNextPage={pageItem.page < 604}
                     />
                   ))}
                 </div>
@@ -1609,7 +1570,7 @@ export default function App() {
             data-ayah-save-menu="true"
             role="dialog"
             aria-label="خيارات الآية السريعة"
-            className="fixed z-50 w-[276px] rounded-2xl p-3.5 shadow-2xl"
+            className="fixed z-50 w-[276px] max-h-[calc(100vh-24px)] overflow-y-auto rounded-2xl p-3 shadow-2xl"
             style={{
               top: `${ayahSaveMenu.top}px`,
               left: `${ayahSaveMenu.left}px`,
@@ -1619,7 +1580,7 @@ export default function App() {
             }}
           >
             <div
-              className="flex items-center justify-between gap-2 pb-2.5 mb-2.5 text-xs"
+              className="flex items-center justify-between gap-2 pb-2 mb-2 text-xs"
               style={{ borderBottom: '1px solid var(--border-hairline)' }}
             >
               <span className="font-bold truncate" style={{ color: 'var(--accent)' }}>
@@ -1637,14 +1598,14 @@ export default function App() {
               </button>
             </div>
 
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               <button
                 type="button"
                 onClick={() => {
                   saveStoppingPoint(ayahSaveMenu.ayah);
                   setAyahSaveMenu(null);
                 }}
-                className="tv-focusable w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold cursor-pointer text-right"
+                className="tv-focusable w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer text-right"
                 style={{
                   backgroundColor: 'var(--accent)',
                   color: 'var(--accent-fg)',
@@ -1657,10 +1618,37 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
+                  handleResumeStoppingPoint();
+                  setAyahSaveMenu(null);
+                }}
+                className="tv-focusable w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-medium cursor-pointer text-right"
+                style={{
+                  backgroundColor: 'var(--bg-elevated)',
+                  color: 'var(--text-primary)',
+                  border: '1px solid var(--border-hairline)',
+                }}
+              >
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <LocateFixed className="w-4 h-4 shrink-0" />
+                  <span className="truncate">الانتقال إلى نقطة التوقف</span>
+                </span>
+                {stoppingPoint && (
+                  <span
+                    className="text-[10px] shrink-0 tabular-nums"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    ص {formatNum(stoppingPoint.page)}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
                   handleToggleBookmark(ayahSaveMenu.ayah);
                   setAyahSaveMenu(null);
                 }}
-                className="tv-focusable w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-medium cursor-pointer text-right"
+                className="tv-focusable w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium cursor-pointer text-right"
                 style={{
                   backgroundColor: 'var(--bg-elevated)',
                   color: 'var(--text-primary)',
@@ -1678,11 +1666,38 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
+                  setAyahSaveMenu(null);
+                  setBookmarksOpen(true);
+                }}
+                className="tv-focusable w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-medium cursor-pointer text-right"
+                style={{
+                  backgroundColor: 'var(--bg-elevated)',
+                  color: 'var(--text-primary)',
+                  border: '1px solid var(--border-hairline)',
+                }}
+              >
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <BookMarked className="w-4 h-4 shrink-0" />
+                  <span>العلامات المرجعية</span>
+                </span>
+                {bookmarks.length > 0 && (
+                  <span
+                    className="text-[10px] font-semibold shrink-0 tabular-nums"
+                    style={{ color: 'var(--accent)' }}
+                  >
+                    {formatNum(bookmarks.length)}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
                   setSelectedAyah(ayahSaveMenu.ayah);
                   setTafsirOpen(true);
                   setAyahSaveMenu(null);
                 }}
-                className="tv-focusable w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-medium cursor-pointer text-right"
+                className="tv-focusable w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium cursor-pointer text-right"
                 style={{
                   backgroundColor: 'var(--bg-elevated)',
                   color: 'var(--text-primary)',
@@ -1699,7 +1714,7 @@ export default function App() {
                   setAyahSaveMenu(null);
                   setAutoScroll(true);
                 }}
-                className="tv-focusable w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-medium cursor-pointer text-right"
+                className="tv-focusable w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium cursor-pointer text-right"
                 style={{
                   backgroundColor: 'var(--bg-elevated)',
                   color: 'var(--text-primary)',
@@ -1716,7 +1731,7 @@ export default function App() {
                   playAyah(ayahSaveMenu.ayah);
                   setAyahSaveMenu(null);
                 }}
-                className="tv-focusable w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-medium cursor-pointer text-right"
+                className="tv-focusable w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium cursor-pointer text-right"
                 style={{
                   backgroundColor: 'var(--bg-elevated)',
                   color: 'var(--text-primary)',
@@ -1734,7 +1749,7 @@ export default function App() {
                   setSearchInitialQuery('');
                   setSearchOpen(true);
                 }}
-                className="tv-focusable w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-medium cursor-pointer text-right"
+                className="tv-focusable w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium cursor-pointer text-right"
                 style={{
                   backgroundColor: 'var(--bg-elevated)',
                   color: 'var(--text-primary)',
@@ -1751,7 +1766,7 @@ export default function App() {
                   setAyahSaveMenu(null);
                   setAppearanceOpen(true);
                 }}
-                className="tv-focusable w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-medium cursor-pointer text-right"
+                className="tv-focusable w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium cursor-pointer text-right"
                 style={{
                   backgroundColor: 'var(--bg-elevated)',
                   color: 'var(--text-primary)',
@@ -1770,7 +1785,7 @@ export default function App() {
           <div
             role="status"
             aria-live="polite"
-            className="fixed top-20 left-1/2 -translate-x-1/2 z-50 px-5 py-2.5 rounded-xl text-sm font-medium shadow-xl"
+            className="fixed top-5 left-1/2 -translate-x-1/2 z-50 px-5 py-2.5 rounded-xl text-sm font-medium shadow-xl"
             style={{
               backgroundColor: 'var(--accent)',
               color: 'var(--accent-fg)',

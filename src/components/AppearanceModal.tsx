@@ -24,6 +24,11 @@ import {
   Type,
   X,
 } from 'lucide-react';
+import {
+  ImageMushafFrame,
+  type ImageFrameVariant,
+  MushafOrnateFrame,
+} from './MushafOrnateFrame';
 import type {
   FrameColorId,
   FrameStyle,
@@ -427,7 +432,14 @@ export const AppearanceModal: React.FC<AppearanceModalProps> = ({
 
               {/* Live Preview Box */}
               <div
-                className="rounded-xl px-5 py-4 text-center transition-colors"
+                className={`relative overflow-hidden text-center transition-colors ${
+                  frameStyle === 'ornate' ||
+                  frameStyle === 'mosaic-border' ||
+                  frameStyle === 'navy-scroll' ||
+                  frameStyle === 'classic-vector'
+                    ? 'rounded-[2px] px-8 py-7'
+                    : 'rounded-xl px-5 py-4'
+                }`}
                 style={{
                   backgroundColor:
                     mushafMode === 'dar-marifah' && !currentThemeOpt.isDark
@@ -438,21 +450,41 @@ export const AppearanceModal: React.FC<AppearanceModalProps> = ({
                       ? '#1c1917'
                       : currentThemeOpt.swatchText,
                   border:
-                    mushafMode === 'dar-marifah'
-                      ? '4px solid #c59b27'
+                    frameStyle === 'ornate' ||
+                    frameStyle === 'mosaic-border' ||
+                    frameStyle === 'navy-scroll' ||
+                    frameStyle === 'classic-vector'
+                      ? 'none'
+                      : mushafMode === 'dar-marifah'
+                      ? frameStyle === 'none'
+                        ? '1px solid var(--border-hairline)'
+                        : '4px solid #c59b27'
                       : frameStyle === 'none'
                       ? '1px solid var(--border-hairline)'
-                      : frameStyle === 'classic'
-                      ? `3px double ${currentFrameHex}`
-                      : `2px solid ${currentFrameHex}`,
+                      : `3px double ${currentFrameHex}`,
                   boxShadow:
-                    mushafMode === 'dar-marifah'
+                    frameStyle === 'ornate' ||
+                    frameStyle === 'mosaic-border' ||
+                    frameStyle === 'navy-scroll' ||
+                    frameStyle === 'classic-vector'
+                      ? undefined
+                      : mushafMode === 'dar-marifah' && frameStyle !== 'none'
                       ? 'inset 0 0 0 2.5px #1d4ed8, inset 0 0 0 5px #9f1239, inset 0 0 0 7px #15803d'
-                      : frameStyle === 'ornate'
-                      ? `inset 0 0 0 4px ${currentThemeOpt.swatchBg}, inset 0 0 0 5px ${currentFrameHex}`
                       : undefined,
                 }}
               >
+                {frameStyle === 'ornate' && (
+                  <MushafOrnateFrame isDarkTheme={currentThemeOpt.isDark} compact />
+                )}
+                {(frameStyle === 'mosaic-border' ||
+                  frameStyle === 'navy-scroll' ||
+                  frameStyle === 'classic-vector') && (
+                  <ImageMushafFrame
+                    variant={frameStyle as ImageFrameVariant}
+                    isDarkTheme={currentThemeOpt.isDark}
+                    compact
+                  />
+                )}
                 <p
                   className="font-quran leading-loose"
                   style={{
@@ -681,7 +713,7 @@ export const AppearanceModal: React.FC<AppearanceModalProps> = ({
                   <p className="text-xs font-semibold">البرواز حول الصفحات وألوانه</p>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2.5">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                   {FRAME_STYLE_OPTIONS.map((opt) => {
                     const active = frameStyle === opt.id;
                     return (
@@ -689,20 +721,44 @@ export const AppearanceModal: React.FC<AppearanceModalProps> = ({
                         key={opt.id}
                         type="button"
                         onClick={() => onChangeFrameStyle(opt.id)}
-                        className="tv-focusable py-2.5 px-3 rounded-lg text-xs font-medium cursor-pointer text-center"
+                        className="tv-focusable flex items-center gap-2.5 p-2.5 rounded-xl text-xs font-medium cursor-pointer text-right"
                         style={{
                           backgroundColor: active ? 'var(--accent)' : 'var(--bg-surface)',
                           color: active ? 'var(--accent-fg)' : 'var(--text-primary)',
-                          border: '1px solid var(--border-hairline)',
+                          border: active
+                            ? '2px solid var(--accent)'
+                            : '1px solid var(--border-hairline)',
                         }}
                       >
-                        {opt.name}
+                        {opt.previewImage ? (
+                          <img
+                            src={`${import.meta.env.BASE_URL}${opt.previewImage}`}
+                            alt={opt.name}
+                            className="w-8 h-10 object-cover rounded shrink-0 bg-white"
+                          />
+                        ) : (
+                          <span
+                            className="w-8 h-10 rounded shrink-0 flex items-center justify-center"
+                            style={{
+                              backgroundColor: 'var(--bg-elevated)',
+                              border:
+                                opt.id === 'ornate'
+                                  ? '2px solid #0c2a63'
+                                  : opt.id === 'classic'
+                                  ? `3px double ${currentFrameHex}`
+                                  : '1px dashed var(--border-hairline)',
+                            }}
+                          >
+                            <Frame className="w-3.5 h-3.5 opacity-70" />
+                          </span>
+                        )}
+                        <span className="leading-snug">{opt.name}</span>
                       </button>
                     );
                   })}
                 </div>
 
-                {frameStyle !== 'none' && (
+                {frameStyle === 'classic' && (
                   <div>
                     <p
                       className="text-xs font-medium mb-2.5"

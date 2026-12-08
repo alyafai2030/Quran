@@ -309,7 +309,7 @@ export const ScreenQuickOptions: React.FC<ScreenQuickOptionsProps> = ({
           ))}
         </div>
 
-        {frameStyle !== 'none' && (
+        {frameStyle === 'classic' && (
           <div className="flex items-center gap-1.5" aria-label="لون البرواز">
             <span className="text-xs ml-1" style={{ color: 'var(--text-secondary)' }}>
               البرواز:
