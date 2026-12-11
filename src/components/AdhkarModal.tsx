@@ -55,7 +55,7 @@ function writeJsonStorage(key: string, value: unknown): void {
 }
 
 const AYAH_TOKEN_RE = /(\[\[ayah:\d+\]\])/g;
-const STRAY_MARK_RE = /\s*[\u06D6-\u06DC\u06DD\u06DE\u06DF-\u06ED]/g;
+const STRAY_MARK_RE = /\s*[\u060C\u06D6-\u06DC\u06DD\u06DE\u06DF-\u06ED]/g;
 
 function sanitizeDhikrSegment(segment: string): string {
   return segment.replace(STRAY_MARK_RE, '');
