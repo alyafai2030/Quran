@@ -1,14 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BookHeart,
   BookMarked,
   BookOpen,
   Bookmark,
   BookmarkCheck,
   ChevronsDown,
-  LocateFixed,
   Play,
   Search,
   Settings,
+  Square,
   X,
 } from 'lucide-react';
 import type {
@@ -32,6 +33,7 @@ import {
   RECITER_OPTIONS,
   THEME_OPTIONS,
 } from './data/quranConfig';
+import { AUTO_ADHKAR_REMINDERS } from './data/adhkarData';
 import { NumeralProvider } from './context/NumeralContext';
 import {
   fetchAyahByRef,
@@ -44,6 +46,7 @@ import { NavigationDrawer } from './components/NavigationDrawer';
 import { AppearanceModal } from './components/AppearanceModal';
 import { SmartSearchModal } from './components/SmartSearchModal';
 import { BookmarksModal } from './components/BookmarksModal';
+import { AdhkarModal } from './components/AdhkarModal';
 import { VoiceControlOverlay } from './components/VoiceControlOverlay';
 import { ScreenQuickOptions } from './components/ScreenQuickOptions';
 import { TVInstallModal } from './components/TVInstallModal';
@@ -64,6 +67,7 @@ const STORAGE_KEYS = {
   currentPage: 'alnoor_current_page',
   stoppingPoint: 'alnoor_stopping_point',
   bookmarks: 'alnoor_bookmarks',
+  autoAdhkar: 'alnoor_auto_adhkar_v1',
 };
 
 function readStorage<T>(key: string, fallback: T): T {
@@ -187,8 +191,16 @@ export default function App() {
   const [searchInitialQuery, setSearchInitialQuery] = useState('');
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [bookmarksOpen, setBookmarksOpen] = useState(false);
+  const [adhkarOpen, setAdhkarOpen] = useState(false);
   const [voiceOpen, setVoiceOpen] = useState(false);
   const [installOpen, setInstallOpen] = useState(false);
+
+  // Auto-Adhkar Floating Reminder State (inspired by RootDev Adhkar al-Muslim)
+  const [autoAdhkarEnabled, setAutoAdhkarEnabled] = useState<boolean>(() =>
+    readStorage<boolean>(STORAGE_KEYS.autoAdhkar, false)
+  );
+  const [floatingDhikr, setFloatingDhikr] = useState<string | null>(null);
+  const autoAdhkarIndexRef = useRef(0);
 
   // Drag-to-scroll & pull state refs
   const dragStateRef = useRef<{
@@ -298,6 +310,32 @@ export default function App() {
   useEffect(() => {
     writeStorage(STORAGE_KEYS.bookmarks, bookmarks);
   }, [bookmarks]);
+
+  useEffect(() => {
+    writeStorage(STORAGE_KEYS.autoAdhkar, autoAdhkarEnabled);
+    if (!autoAdhkarEnabled) {
+      setFloatingDhikr(null);
+      return;
+    }
+
+    let hideTimer: number | null = null;
+    const triggerReminder = () => {
+      const idx = autoAdhkarIndexRef.current % AUTO_ADHKAR_REMINDERS.length;
+      autoAdhkarIndexRef.current += 1;
+      setFloatingDhikr(AUTO_ADHKAR_REMINDERS[idx]);
+      if (hideTimer) window.clearTimeout(hideTimer);
+      hideTimer = window.setTimeout(() => setFloatingDhikr(null), 7000);
+    };
+
+    const initialTimer = window.setTimeout(triggerReminder, 4000);
+    const intervalId = window.setInterval(triggerReminder, 90000);
+
+    return () => {
+      window.clearTimeout(initialTimer);
+      window.clearInterval(intervalId);
+      if (hideTimer) window.clearTimeout(hideTimer);
+    };
+  }, [autoAdhkarEnabled]);
 
   // Load 114 Surahs directory once
   useEffect(() => {
@@ -663,6 +701,11 @@ export default function App() {
     [bookmarks]
   );
 
+  const latestBookmark = useMemo(() => {
+    if (bookmarks.length === 0) return null;
+    return [...bookmarks].sort((a, b) => b.updatedAt - a.updatedAt)[0];
+  }, [bookmarks]);
+
   const saveStoppingPoint = useCallback(
     (ayah: AyahItem, silent = false) => {
       const point: StoppingPoint = {
@@ -724,6 +767,7 @@ export default function App() {
       }
       setPlayingAyah(ayah);
       setSelectedAyah(ayah);
+      setIsAudioPlaying(true);
       scrollAyahIntoView(ayah.number);
 
       audio
@@ -1109,7 +1153,13 @@ export default function App() {
   // Google TV Remote / Keyboard Navigation Shortcuts
   useEffect(() => {
     const anyModalOpen =
-      navOpen || searchOpen || appearanceOpen || bookmarksOpen || voiceOpen || installOpen;
+      navOpen ||
+      searchOpen ||
+      appearanceOpen ||
+      bookmarksOpen ||
+      adhkarOpen ||
+      voiceOpen ||
+      installOpen;
 
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -1124,6 +1174,7 @@ export default function App() {
         else if (screenOptionsOpen) setScreenOptionsOpen(false);
         else if (installOpen) setInstallOpen(false);
         else if (voiceOpen) setVoiceOpen(false);
+        else if (adhkarOpen) setAdhkarOpen(false);
         else if (searchOpen) setSearchOpen(false);
         else if (navOpen) setNavOpen(false);
         else if (appearanceOpen) setAppearanceOpen(false);
@@ -1198,6 +1249,7 @@ export default function App() {
     searchOpen,
     appearanceOpen,
     bookmarksOpen,
+    adhkarOpen,
     voiceOpen,
     installOpen,
     tafsirOpen,
@@ -1272,6 +1324,9 @@ export default function App() {
         case 'open_tafsir':
           if (!selectedAyah && visibleAyahs[0]) setSelectedAyah(visibleAyahs[0]);
           setTafsirOpen(true);
+          break;
+        case 'open_adhkar':
+          setAdhkarOpen(true);
           break;
         case 'close_tafsir':
           setTafsirOpen(false);
@@ -1602,49 +1657,6 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
-                  saveStoppingPoint(ayahSaveMenu.ayah);
-                  setAyahSaveMenu(null);
-                }}
-                className="tv-focusable w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer text-right"
-                style={{
-                  backgroundColor: 'var(--accent)',
-                  color: 'var(--accent-fg)',
-                }}
-              >
-                <BookmarkCheck className="w-4 h-4 shrink-0" />
-                <span>حفظ نقطة التوقف هنا</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  handleResumeStoppingPoint();
-                  setAyahSaveMenu(null);
-                }}
-                className="tv-focusable w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-medium cursor-pointer text-right"
-                style={{
-                  backgroundColor: 'var(--bg-elevated)',
-                  color: 'var(--text-primary)',
-                  border: '1px solid var(--border-hairline)',
-                }}
-              >
-                <span className="flex items-center gap-2.5 min-w-0">
-                  <LocateFixed className="w-4 h-4 shrink-0" />
-                  <span className="truncate">الانتقال إلى نقطة التوقف</span>
-                </span>
-                {stoppingPoint && (
-                  <span
-                    className="text-[10px] shrink-0 tabular-nums"
-                    style={{ color: 'var(--text-secondary)' }}
-                  >
-                    ص {formatNum(stoppingPoint.page)}
-                  </span>
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
                   handleToggleBookmark(ayahSaveMenu.ayah);
                   setAyahSaveMenu(null);
                 }}
@@ -1671,21 +1683,23 @@ export default function App() {
                 }}
                 className="tv-focusable w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-medium cursor-pointer text-right"
                 style={{
-                  backgroundColor: 'var(--bg-elevated)',
+                  backgroundColor: latestBookmark ? 'var(--accent-soft)' : 'var(--bg-elevated)',
                   color: 'var(--text-primary)',
-                  border: '1px solid var(--border-hairline)',
+                  border: latestBookmark
+                    ? '1px solid var(--accent)'
+                    : '1px solid var(--border-hairline)',
                 }}
               >
                 <span className="flex items-center gap-2.5 min-w-0">
-                  <BookMarked className="w-4 h-4 shrink-0" />
-                  <span>العلامات المرجعية</span>
+                  <BookMarked className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)' }} />
+                  <span className="truncate">العلامات المرجعية</span>
                 </span>
-                {bookmarks.length > 0 && (
+                {latestBookmark && (
                   <span
-                    className="text-[10px] font-semibold shrink-0 tabular-nums"
+                    className="text-[10px] font-semibold shrink-0 tabular-nums truncate max-w-[110px]"
                     style={{ color: 'var(--accent)' }}
                   >
-                    {formatNum(bookmarks.length)}
+                    {latestBookmark.surahName} · ص {formatNum(latestBookmark.page)}
                   </span>
                 )}
               </button>
@@ -1728,18 +1742,32 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
-                  playAyah(ayahSaveMenu.ayah);
-                  setAyahSaveMenu(null);
+                  if (isAudioPlaying) {
+                    pauseAudio();
+                  } else {
+                    playAyah(ayahSaveMenu.ayah);
+                  }
                 }}
-                className="tv-focusable w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium cursor-pointer text-right"
+                className="tv-focusable w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer text-right"
                 style={{
-                  backgroundColor: 'var(--bg-elevated)',
-                  color: 'var(--text-primary)',
-                  border: '1px solid var(--border-hairline)',
+                  backgroundColor: isAudioPlaying ? '#dc2626' : 'var(--bg-elevated)',
+                  color: isAudioPlaying ? '#ffffff' : 'var(--text-primary)',
+                  border: isAudioPlaying
+                    ? '1px solid #dc2626'
+                    : '1px solid var(--border-hairline)',
                 }}
               >
-                <Play className="w-4 h-4 shrink-0" />
-                <span>الاستماع للآية</span>
+                {isAudioPlaying ? (
+                  <>
+                    <Square className="w-4 h-4 shrink-0 fill-current" />
+                    <span>إيقاف التشغيل</span>
+                  </>
+                ) : (
+                  <>
+                    <Play className="w-4 h-4 shrink-0" />
+                    <span>الاستماع للآية</span>
+                  </>
+                )}
               </button>
 
               <button
@@ -1764,6 +1792,23 @@ export default function App() {
                 type="button"
                 onClick={() => {
                   setAyahSaveMenu(null);
+                  setAdhkarOpen(true);
+                }}
+                className="tv-focusable w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium cursor-pointer text-right"
+                style={{
+                  backgroundColor: 'var(--bg-elevated)',
+                  color: 'var(--text-primary)',
+                  border: '1px solid var(--border-hairline)',
+                }}
+              >
+                <BookHeart className="w-4 h-4 shrink-0" />
+                <span>الأذكار</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setAyahSaveMenu(null);
                   setAppearanceOpen(true);
                 }}
                 className="tv-focusable w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium cursor-pointer text-right"
@@ -1777,6 +1822,36 @@ export default function App() {
                 <span>الإعدادات</span>
               </button>
             </div>
+          </div>
+        )}
+
+        {/* Auto-Adhkar Floating Reminder */}
+        {floatingDhikr && (
+          <div
+            data-screen-ui="true"
+            role="status"
+            aria-live="polite"
+            dir="rtl"
+            className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 max-w-md w-[92vw] rounded-2xl px-4 py-3 shadow-2xl flex items-center justify-between gap-3"
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              border: '1.5px solid var(--accent)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <BookHeart className="w-5 h-5 shrink-0" style={{ color: 'var(--accent)' }} />
+              <p className="font-quran text-base leading-relaxed">{floatingDhikr}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setFloatingDhikr(null)}
+              aria-label="إغلاق الذكر"
+              className="p-1 rounded-lg cursor-pointer shrink-0"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
         )}
 
@@ -1839,10 +1914,6 @@ export default function App() {
           }}
           isAudioPlaying={isAudioPlaying}
           onTogglePlay={handleTogglePlay}
-          onSaveStop={() => {
-            const targetAyah = selectedAyah || playingAyah || visibleAyahs[0];
-            if (targetAyah) saveStoppingPoint(targetAyah);
-          }}
           isFullscreen={isFullscreen}
           onToggleFullscreen={toggleFullscreen}
           isInstalled={isInstalled}
@@ -1853,6 +1924,7 @@ export default function App() {
             setSearchOpen(true);
           }}
           onOpenBookmarks={() => setBookmarksOpen(true)}
+          onOpenAdhkar={() => setAdhkarOpen(true)}
           onOpenVoice={() => setVoiceOpen(true)}
           onOpenInstall={() => setInstallOpen(true)}
           onClose={() => setAppearanceOpen(false)}
@@ -1870,14 +1942,20 @@ export default function App() {
 
         <BookmarksModal
           open={bookmarksOpen}
-          stoppingPoint={stoppingPoint}
           bookmarks={bookmarks}
-          onResumeStoppingPoint={handleResumeStoppingPoint}
           onJumpToBookmark={(b) => handleJumpToAyah(b.page, b.globalAyahNumber, false)}
           onRemoveBookmark={(id) =>
             setBookmarks((prev) => prev.filter((item) => item.id !== id))
           }
           onClose={() => setBookmarksOpen(false)}
+        />
+
+        <AdhkarModal
+          open={adhkarOpen}
+          autoAdhkarEnabled={autoAdhkarEnabled}
+          onToggleAutoAdhkar={() => setAutoAdhkarEnabled((v) => !v)}
+          onShowToast={showToast}
+          onClose={() => setAdhkarOpen(false)}
         />
 
         <VoiceControlOverlay

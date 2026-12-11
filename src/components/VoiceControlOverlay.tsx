@@ -101,6 +101,9 @@ export const VoiceControlOverlay: React.FC<VoiceControlOverlayProps> = ({
     if (t === 'افتح التفسير' || t === 'التفسير') {
       return { action: 'open_tafsir', spokenFeedback: 'تم فتح نافذة التفسير' };
     }
+    if (t === 'الأذكار' || t === 'افتح الأذكار' || t === 'حصن المسلم') {
+      return { action: 'open_adhkar', spokenFeedback: 'تم فتح أذكار المسلم' };
+    }
     if (t === 'أغلق التفسير') {
       return { action: 'close_tafsir', spokenFeedback: 'تم إغلاق التفسير' };
     }
