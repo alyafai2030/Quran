@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   BookHeart,
   BookMarked,
@@ -6,6 +7,7 @@ import {
   Bookmark,
   BookmarkCheck,
   ChevronsDown,
+  Cloud,
   Play,
   Search,
   Settings,
@@ -50,8 +52,25 @@ import { AdhkarModal } from './components/AdhkarModal';
 import { VoiceControlOverlay } from './components/VoiceControlOverlay';
 import { ScreenQuickOptions } from './components/ScreenQuickOptions';
 import { TVInstallModal } from './components/TVInstallModal';
+import { AccountModal } from './components/AccountModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { usePWAInstall } from './hooks/usePWAInstall';
+import { auth, signInWithGoogleAccount, signOutAccount } from './firebase';
+import {
+  deleteBookmarkFromCloud,
+  ensureSubscriberDocuments,
+  getDeviceLabelAr,
+  getOrCreateSyncSessionId,
+  getSavedDeviceKind,
+  sanitizeId,
+  saveBookmarkToCloud,
+  saveReadingSyncToCloud,
+  setSavedDeviceKind,
+  subscribeBookmarks,
+  subscribeReadingSync,
+  type CloudReadingState,
+  type DeviceKind,
+} from './services/syncService';
 
 const STORAGE_KEYS = {
   theme: 'alnoor_theme',
@@ -194,6 +213,31 @@ export default function App() {
   const [adhkarOpen, setAdhkarOpen] = useState(false);
   const [voiceOpen, setVoiceOpen] = useState(false);
   const [installOpen, setInstallOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
+
+  // Subscriber Account & Cross-Device Cloud Sync State
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState<boolean>(false);
+  const [accountProvisionedUid, setAccountProvisionedUid] = useState<string | null>(null);
+  const [deviceKind, setDeviceKind] = useState<DeviceKind>(() => getSavedDeviceKind());
+  const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
+  const [cloudState, setCloudState] = useState<CloudReadingState | null>(null);
+  const [cloudSeedTick, setCloudSeedTick] = useState<number>(0);
+  const [remoteResumeBanner, setRemoteResumeBanner] = useState<{
+    page: number;
+    surahName?: string;
+    ayahNumber?: number;
+    globalAyahNumber?: number;
+    device: string;
+  } | null>(null);
+
+  const sessionIdRef = useRef<string>(getOrCreateSyncSessionId());
+  const cloudDocExistsRef = useRef<boolean>(false);
+  const hasAppliedInitialCloudSyncRef = useRef<string | null>(null);
+  const mergedBookmarksUidRef = useRef<string | null>(null);
+  const lastCloudSignatureRef = useRef<string>('');
+  const suppressCloudPushUntilRef = useRef<number>(0);
+  const pendingBookmarksMergeRef = useRef<BookmarkItem[] | null>(null);
 
   // Auto-Adhkar Floating Reminder State (inspired by RootDev Adhkar al-Muslim)
   const [autoAdhkarEnabled, setAutoAdhkarEnabled] = useState<boolean>(() =>
@@ -730,6 +774,7 @@ export default function App() {
         page: ayah.page,
         versePreview: ayah.text,
         updatedAt: Date.now(),
+        device: deviceKind,
       };
       setStoppingPoint(point);
       if (!silent) {
@@ -739,8 +784,59 @@ export default function App() {
           )}`
         );
       }
+      if (authUser && accountProvisionedUid === authUser.uid) {
+        setSyncStatus('syncing');
+        void saveReadingSyncToCloud(
+          authUser.uid,
+          {
+            currentPage: ayah.page,
+            lastDevice: deviceKind,
+            sessionId: sessionIdRef.current,
+            clientUpdatedAt: Date.now(),
+            stoppingPoint: point,
+            preferences: {
+              theme,
+              mushafMode,
+              numeralStyle,
+              frameStyle,
+              frameColor,
+              fontSize,
+              spreadMode,
+              scrollSpeed,
+              reciterId,
+              tafsirEdition,
+              autoAdhkarEnabled,
+            },
+          },
+          cloudDocExistsRef.current
+        )
+          .then(() => {
+            cloudDocExistsRef.current = true;
+            setSyncStatus('synced');
+          })
+          .catch(() => {
+            setSyncStatus('error');
+          });
+      }
     },
-    [showToast, formatNum]
+    [
+      deviceKind,
+      showToast,
+      formatNum,
+      authUser,
+      accountProvisionedUid,
+      theme,
+      mushafMode,
+      numeralStyle,
+      frameStyle,
+      frameColor,
+      fontSize,
+      spreadMode,
+      scrollSpeed,
+      reciterId,
+      tafsirEdition,
+      autoAdhkarEnabled,
+    ]
   );
 
   const isAyahCurrentlyVisible = useCallback(
@@ -966,7 +1062,7 @@ export default function App() {
     (ayah: AyahItem, clientX: number, clientY: number) => {
       setSelectedAyah(ayah);
       const menuWidth = 276;
-      const menuHeight = 432;
+      const menuHeight = 476;
       const x = clientX > 0 ? clientX : window.innerWidth / 2;
       const y = clientY > 0 ? clientY : window.innerHeight / 2;
 
@@ -1066,13 +1162,16 @@ export default function App() {
   const handleToggleBookmark = useCallback(
     (ayah: AyahItem) => {
       setBookmarks((prev) => {
-        const exists = prev.some((b) => b.globalAyahNumber === ayah.number);
-        if (exists) {
+        const existingMatch = prev.find((b) => b.globalAyahNumber === ayah.number);
+        if (existingMatch) {
           showToast('تمت إزالة العلامة المرجعية');
+          if (authUser && accountProvisionedUid === authUser.uid) {
+            void deleteBookmarkFromCloud(authUser.uid, existingMatch.id).catch(() => {});
+          }
           return prev.filter((b) => b.globalAyahNumber !== ayah.number);
         }
         const item: BookmarkItem = {
-          id: `${ayah.number}-${Date.now()}`,
+          id: `ayah_${ayah.number}`,
           surahNumber: ayah.surah.number,
           surahName: ayah.surah.name,
           ayahNumberInSurah: ayah.numberInSurah,
@@ -1080,12 +1179,16 @@ export default function App() {
           page: ayah.page,
           versePreview: ayah.text,
           updatedAt: Date.now(),
+          device: deviceKind,
         };
         showToast('تمت إضافة الآية إلى العلامات المرجعية');
+        if (authUser && accountProvisionedUid === authUser.uid) {
+          void saveBookmarkToCloud(authUser.uid, item).catch(() => {});
+        }
         return [item, ...prev];
       });
     },
-    [showToast]
+    [showToast, authUser, accountProvisionedUid, deviceKind]
   );
 
   const handleResumeStoppingPoint = useCallback(() => {
@@ -1093,6 +1196,7 @@ export default function App() {
       showToast('لا توجد نقطة توقف محفوظة بعد');
       return;
     }
+    setRemoteResumeBanner(null);
     navigateToPage(stoppingPoint.page);
     setPendingTargetAyah({
       globalNumber: stoppingPoint.globalAyahNumber,
@@ -1112,6 +1216,481 @@ export default function App() {
     },
     [navigateToPage]
   );
+
+  const buildSyncSignature = useCallback(
+    (state: {
+      page: number;
+      sp: StoppingPoint | null;
+      t: ThemeId;
+      mm: MushafMode;
+      ns: NumeralStyle;
+      fs: FrameStyle;
+      fc: FrameColorId;
+      fz: number;
+      sm: SpreadMode;
+      ss: ScrollSpeed;
+      rId: string;
+      te: string;
+      aa: boolean;
+      dev: DeviceKind;
+    }) =>
+      JSON.stringify([
+        state.page,
+        state.sp?.globalAyahNumber ?? 0,
+        state.sp?.page ?? 0,
+        state.sp?.updatedAt ?? 0,
+        state.t,
+        state.mm,
+        state.ns,
+        state.fs,
+        state.fc,
+        state.fz,
+        state.sm,
+        state.ss,
+        state.rId,
+        state.te,
+        state.aa,
+        state.dev,
+      ]),
+    []
+  );
+
+  const handleChangeDeviceKind = useCallback(
+    (nextKind: DeviceKind) => {
+      setDeviceKind(nextKind);
+      setSavedDeviceKind(nextKind);
+      if (authUser) {
+        void ensureSubscriberDocuments(authUser, nextKind).catch(() => {});
+      }
+    },
+    [authUser]
+  );
+
+  // Firebase Auth listener & Master-Gate root document provisioning
+  useEffect(() => {
+    let active = true;
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      if (!active) return;
+      setAuthUser(user);
+      setAuthReady(true);
+
+      if (!user) {
+        setAccountProvisionedUid(null);
+        setCloudState(null);
+        setRemoteResumeBanner(null);
+        setSyncStatus('idle');
+        cloudDocExistsRef.current = false;
+        hasAppliedInitialCloudSyncRef.current = null;
+        mergedBookmarksUidRef.current = null;
+        lastCloudSignatureRef.current = '';
+        return;
+      }
+
+      setSyncStatus('syncing');
+      try {
+        await ensureSubscriberDocuments(user, getSavedDeviceKind());
+        if (active) {
+          setAccountProvisionedUid(user.uid);
+          setSyncStatus('synced');
+        }
+      } catch {
+        if (active) {
+          setSyncStatus('error');
+        }
+      }
+    });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
+
+  // Subscribe to real-time cloud reading progress & bookmarks once account doc is ready
+  const bookmarksRef = useRef<BookmarkItem[]>(bookmarks);
+  useEffect(() => {
+    bookmarksRef.current = bookmarks;
+  }, [bookmarks]);
+
+  useEffect(() => {
+    if (!authReady || !authUser || accountProvisionedUid !== authUser.uid) {
+      return;
+    }
+
+    const uid = authUser.uid;
+
+    const unsubReading = subscribeReadingSync(
+      uid,
+      (remote) => {
+        if (!remote) {
+          cloudDocExistsRef.current = false;
+          if (hasAppliedInitialCloudSyncRef.current !== uid) {
+            hasAppliedInitialCloudSyncRef.current = uid;
+            setCloudSeedTick((n) => n + 1);
+          }
+          return;
+        }
+
+        cloudDocExistsRef.current = true;
+        setCloudState(remote);
+        setSyncStatus('synced');
+
+        const isInitialForUser = hasAppliedInitialCloudSyncRef.current !== uid;
+        const isFromOtherDevice =
+          Boolean(remote.sessionId) && remote.sessionId !== sessionIdRef.current;
+
+        const targetSp = remote.stoppingPoint;
+        const preferStoppingPoint = Boolean(
+          targetSp &&
+            (targetSp.page === remote.currentPage ||
+              targetSp.updatedAt >= remote.clientUpdatedAt - 15000)
+        );
+        const targetPage =
+          preferStoppingPoint && targetSp ? targetSp.page : remote.currentPage;
+
+        if (isInitialForUser) {
+          hasAppliedInitialCloudSyncRef.current = uid;
+          suppressCloudPushUntilRef.current = Date.now() + 2600;
+
+          if (THEME_OPTIONS.some((t) => t.id === remote.preferences.theme)) {
+            setTheme(remote.preferences.theme);
+          }
+          setMushafMode(remote.preferences.mushafMode);
+          setNumeralStyle(remote.preferences.numeralStyle);
+          setFrameStyle(remote.preferences.frameStyle);
+          setFrameColor(remote.preferences.frameColor);
+          setFontSize(remote.preferences.fontSize);
+          setSpreadMode(remote.preferences.spreadMode);
+          setScrollSpeed(remote.preferences.scrollSpeed);
+          setReciterId(remote.preferences.reciterId);
+          setTafsirEdition(remote.preferences.tafsirEdition);
+          setAutoAdhkarEnabled(remote.preferences.autoAdhkarEnabled);
+
+          if (targetSp) {
+            setStoppingPoint(targetSp);
+          }
+
+          lastCloudSignatureRef.current = buildSyncSignature({
+            page: targetPage,
+            sp: targetSp,
+            t: remote.preferences.theme,
+            mm: remote.preferences.mushafMode,
+            ns: remote.preferences.numeralStyle,
+            fs: remote.preferences.frameStyle,
+            fc: remote.preferences.frameColor,
+            fz: remote.preferences.fontSize,
+            sm: remote.preferences.spreadMode,
+            ss: remote.preferences.scrollSpeed,
+            rId: remote.preferences.reciterId,
+            te: remote.preferences.tafsirEdition,
+            aa: remote.preferences.autoAdhkarEnabled,
+            dev: getSavedDeviceKind(),
+          });
+
+          if (targetPage >= 1 && targetPage <= 605) {
+            if (targetPage !== currentPageRef.current || preferStoppingPoint) {
+              navigateToPage(targetPage);
+              if (preferStoppingPoint && targetSp?.globalAyahNumber) {
+                setPendingTargetAyah({
+                  globalNumber: targetSp.globalAyahNumber,
+                  openTafsir: false,
+                });
+              }
+              showToast(
+                `تم استكمال القراءة من ${getDeviceLabelAr(remote.lastDevice)} · صفحة ${formatNum(
+                  targetPage
+                )}`
+              );
+            }
+          }
+        } else if (isFromOtherDevice) {
+          suppressCloudPushUntilRef.current = Date.now() + 2200;
+          if (targetSp) {
+            setStoppingPoint(targetSp);
+          }
+          if (targetPage >= 1 && targetPage <= 605 && targetPage !== currentPageRef.current) {
+            setRemoteResumeBanner({
+              page: targetPage,
+              surahName: preferStoppingPoint ? targetSp?.surahName : undefined,
+              ayahNumber: preferStoppingPoint ? targetSp?.ayahNumberInSurah : undefined,
+              globalAyahNumber: preferStoppingPoint ? targetSp?.globalAyahNumber : undefined,
+              device: remote.lastDevice,
+            });
+            showToast(
+              `تم الحفظ على ${getDeviceLabelAr(remote.lastDevice)} · صفحة ${formatNum(targetPage)}`
+            );
+          }
+        }
+      },
+      () => {
+        setSyncStatus('error');
+      }
+    );
+
+    const unsubBookmarks = subscribeBookmarks(
+      uid,
+      (cloudBookmarks) => {
+        if (mergedBookmarksUidRef.current !== uid) {
+          mergedBookmarksUidRef.current = uid;
+          const cloudAyahs = new Set(cloudBookmarks.map((b) => b.globalAyahNumber));
+          const localOnly = bookmarksRef.current
+            .filter((b) => !cloudAyahs.has(b.globalAyahNumber))
+            .slice(0, 20);
+          if (localOnly.length > 0) {
+            pendingBookmarksMergeRef.current = localOnly;
+          }
+        }
+        if (cloudBookmarks.length > 0 || !pendingBookmarksMergeRef.current) {
+          setBookmarks(cloudBookmarks);
+        }
+      },
+      () => {
+        setSyncStatus('error');
+      }
+    );
+
+    return () => {
+      unsubReading();
+      unsubBookmarks();
+    };
+  }, [
+    authReady,
+    authUser,
+    accountProvisionedUid,
+    buildSyncSignature,
+    navigateToPage,
+    showToast,
+    formatNum,
+  ]);
+
+  // Seed brand-new account or merge initial local bookmarks outside onSnapshot
+  useEffect(() => {
+    if (!authReady || !authUser || accountProvisionedUid !== authUser.uid) return;
+    if (cloudSeedTick === 0) return;
+
+    const payload = {
+      currentPage: currentPageRef.current,
+      lastDevice: deviceKind,
+      sessionId: sessionIdRef.current,
+      clientUpdatedAt: Date.now(),
+      stoppingPoint,
+      preferences: {
+        theme,
+        mushafMode,
+        numeralStyle,
+        frameStyle,
+        frameColor,
+        fontSize,
+        spreadMode,
+        scrollSpeed,
+        reciterId,
+        tafsirEdition,
+        autoAdhkarEnabled,
+      },
+    };
+    void saveReadingSyncToCloud(authUser.uid, payload, false)
+      .then(() => {
+        cloudDocExistsRef.current = true;
+        setSyncStatus('synced');
+      })
+      .catch(() => {
+        setSyncStatus('error');
+      });
+  }, [
+    cloudSeedTick,
+    authReady,
+    authUser,
+    accountProvisionedUid,
+    deviceKind,
+    stoppingPoint,
+    theme,
+    mushafMode,
+    numeralStyle,
+    frameStyle,
+    frameColor,
+    fontSize,
+    spreadMode,
+    scrollSpeed,
+    reciterId,
+    tafsirEdition,
+    autoAdhkarEnabled,
+  ]);
+
+  useEffect(() => {
+    if (!authReady || !authUser || accountProvisionedUid !== authUser.uid) return;
+    const toUpload = pendingBookmarksMergeRef.current;
+    if (!toUpload || toUpload.length === 0) return;
+    pendingBookmarksMergeRef.current = null;
+    void Promise.all(
+      toUpload.map((b) =>
+        saveBookmarkToCloud(authUser.uid, {
+          ...b,
+          id: sanitizeId(b.id || `ayah_${b.globalAyahNumber}`, 64),
+        })
+      )
+    ).catch(() => {});
+  }, [authReady, authUser, accountProvisionedUid, bookmarks]);
+
+  // Debounced automatic cloud sync when reading page or preferences change
+  useEffect(() => {
+    if (!authReady || !authUser || accountProvisionedUid !== authUser.uid) return;
+    if (hasAppliedInitialCloudSyncRef.current !== authUser.uid) return;
+
+    const sig = buildSyncSignature({
+      page: currentPage,
+      sp: stoppingPoint,
+      t: theme,
+      mm: mushafMode,
+      ns: numeralStyle,
+      fs: frameStyle,
+      fc: frameColor,
+      fz: fontSize,
+      sm: spreadMode,
+      ss: scrollSpeed,
+      rId: reciterId,
+      te: tafsirEdition,
+      aa: autoAdhkarEnabled,
+      dev: deviceKind,
+    });
+
+    if (Date.now() < suppressCloudPushUntilRef.current) {
+      lastCloudSignatureRef.current = sig;
+      return;
+    }
+
+    if (sig === lastCloudSignatureRef.current) return;
+
+    const timer = window.setTimeout(() => {
+      setSyncStatus('syncing');
+      void saveReadingSyncToCloud(
+        authUser.uid,
+        {
+          currentPage,
+          lastDevice: deviceKind,
+          sessionId: sessionIdRef.current,
+          clientUpdatedAt: Date.now(),
+          stoppingPoint,
+          preferences: {
+            theme,
+            mushafMode,
+            numeralStyle,
+            frameStyle,
+            frameColor,
+            fontSize,
+            spreadMode,
+            scrollSpeed,
+            reciterId,
+            tafsirEdition,
+            autoAdhkarEnabled,
+          },
+        },
+        cloudDocExistsRef.current
+      )
+        .then(() => {
+          cloudDocExistsRef.current = true;
+          lastCloudSignatureRef.current = sig;
+          setSyncStatus('synced');
+        })
+        .catch(() => {
+          setSyncStatus('error');
+        });
+    }, 2200);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    authReady,
+    authUser,
+    accountProvisionedUid,
+    currentPage,
+    stoppingPoint,
+    theme,
+    mushafMode,
+    numeralStyle,
+    frameStyle,
+    frameColor,
+    fontSize,
+    spreadMode,
+    scrollSpeed,
+    reciterId,
+    tafsirEdition,
+    autoAdhkarEnabled,
+    deviceKind,
+    buildSyncSignature,
+  ]);
+
+  const handleSaveCurrentCloudPosition = useCallback(async () => {
+    if (!authUser || accountProvisionedUid !== authUser.uid) return;
+    const anchorAyah =
+      playingAyah ||
+      selectedAyah ||
+      visibleAyahs.find((a) => a.page === currentPageRef.current) ||
+      visibleAyahs[0];
+    if (anchorAyah) {
+      saveStoppingPoint(anchorAyah, false);
+      return;
+    }
+    setSyncStatus('syncing');
+    await saveReadingSyncToCloud(
+      authUser.uid,
+      {
+        currentPage: currentPageRef.current,
+        lastDevice: deviceKind,
+        sessionId: sessionIdRef.current,
+        clientUpdatedAt: Date.now(),
+        stoppingPoint,
+        preferences: {
+          theme,
+          mushafMode,
+          numeralStyle,
+          frameStyle,
+          frameColor,
+          fontSize,
+          spreadMode,
+          scrollSpeed,
+          reciterId,
+          tafsirEdition,
+          autoAdhkarEnabled,
+        },
+      },
+      cloudDocExistsRef.current
+    );
+    cloudDocExistsRef.current = true;
+    setSyncStatus('synced');
+    showToast(`تم حفظ الصفحة ${formatNum(currentPageRef.current)} في حسابك`);
+  }, [
+    authUser,
+    accountProvisionedUid,
+    playingAyah,
+    selectedAyah,
+    visibleAyahs,
+    saveStoppingPoint,
+    deviceKind,
+    stoppingPoint,
+    theme,
+    mushafMode,
+    numeralStyle,
+    frameStyle,
+    frameColor,
+    fontSize,
+    spreadMode,
+    scrollSpeed,
+    reciterId,
+    tafsirEdition,
+    autoAdhkarEnabled,
+    showToast,
+    formatNum,
+  ]);
+
+  const handleResumeCloudPosition = useCallback(() => {
+    const sp = cloudState?.stoppingPoint ?? stoppingPoint;
+    const targetPage = sp?.page ?? cloudState?.currentPage ?? currentPageRef.current;
+    setRemoteResumeBanner(null);
+    navigateToPage(targetPage);
+    if (sp?.globalAyahNumber) {
+      setPendingTargetAyah({ globalNumber: sp.globalAyahNumber, openTafsir: false });
+    }
+    showToast(`تم الانتقال إلى الصفحة ${formatNum(targetPage)}`);
+  }, [cloudState, stoppingPoint, navigateToPage, showToast, formatNum]);
 
   // Continuous Silent Multi-Page Auto-Scroll over loadedPages
   useEffect(() => {
@@ -1295,7 +1874,8 @@ export default function App() {
       bookmarksOpen ||
       adhkarOpen ||
       voiceOpen ||
-      installOpen;
+      installOpen ||
+      accountOpen;
 
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -1308,6 +1888,7 @@ export default function App() {
       if (e.key === 'Escape' || e.key === 'BrowserBack' || (e.key === 'Backspace' && !isInput)) {
         if (ayahSaveMenu) setAyahSaveMenu(null);
         else if (screenOptionsOpen) setScreenOptionsOpen(false);
+        else if (accountOpen) setAccountOpen(false);
         else if (installOpen) setInstallOpen(false);
         else if (voiceOpen) setVoiceOpen(false);
         else if (adhkarOpen) setAdhkarOpen(false);
@@ -1388,6 +1969,7 @@ export default function App() {
     adhkarOpen,
     voiceOpen,
     installOpen,
+    accountOpen,
     tafsirOpen,
     autoScroll,
     ayahSaveMenu,
@@ -1582,8 +2164,66 @@ export default function App() {
           id="top"
           className="flex-1 w-full max-w-[1440px] mx-auto px-3 sm:px-5 md:px-8 py-5 pb-14"
         >
+          {/* Live Remote Sync Banner (when another device like TV saved a new position) */}
+          {!autoScroll && remoteResumeBanner && (
+            <div
+              data-screen-ui="true"
+              className="mb-5 max-w-[780px] mx-auto rounded-xl px-5 py-3 flex flex-wrap items-center justify-between gap-4"
+              style={{
+                backgroundColor: 'var(--accent-soft)',
+                border: '1px solid var(--accent)',
+              }}
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <Cloud className="w-5 h-5 shrink-0" style={{ color: 'var(--accent)' }} />
+                <p className="text-sm truncate">
+                  <span style={{ color: 'var(--text-secondary)' }}>
+                    تم الحفظ من {getDeviceLabelAr(remoteResumeBanner.device)}:{' '}
+                  </span>
+                  <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                    {remoteResumeBanner.surahName
+                      ? `${remoteResumeBanner.surahName} · الآية ${formatNum(
+                          remoteResumeBanner.ayahNumber || 1
+                        )} · `
+                      : ''}
+                    صفحة {formatNum(remoteResumeBanner.page)}
+                  </span>
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const b = remoteResumeBanner;
+                    setRemoteResumeBanner(null);
+                    navigateToPage(b.page);
+                    if (b.globalAyahNumber) {
+                      setPendingTargetAyah({ globalNumber: b.globalAyahNumber, openTafsir: false });
+                    }
+                  }}
+                  className="tv-focusable px-4 py-2 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--accent)',
+                    color: 'var(--accent-fg)',
+                  }}
+                >
+                  إكمال القراءة من هنا
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRemoteResumeBanner(null)}
+                  aria-label="تجاهل"
+                  className="p-1.5 rounded-lg cursor-pointer"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Quick Resume Last Stopping Point Ribbon */}
-          {!autoScroll && showResumeStrip && stoppingPoint && (
+          {!autoScroll && !remoteResumeBanner && showResumeStrip && stoppingPoint && (
             <div
               data-screen-ui="true"
               className="mb-5 max-w-[780px] mx-auto rounded-xl px-5 py-3 flex flex-wrap items-center justify-between gap-4"
@@ -1595,7 +2235,9 @@ export default function App() {
               <div className="flex items-center gap-3 min-w-0">
                 <BookmarkCheck className="w-5 h-5 shrink-0" style={{ color: 'var(--accent)' }} />
                 <p className="text-sm truncate">
-                  <span style={{ color: 'var(--text-secondary)' }}>آخر نقطة توقف: </span>
+                  <span style={{ color: 'var(--text-secondary)' }}>
+                    آخر نقطة توقف{stoppingPoint.device ? ` (${getDeviceLabelAr(stoppingPoint.device)})` : ''}:{' '}
+                  </span>
                   <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
                     {stoppingPoint.surahName} · الآية{' '}
                     {formatNum(stoppingPoint.ayahNumberInSurah)} · صفحة{' '}
@@ -1749,6 +2391,8 @@ export default function App() {
           }}
           onToggleFullscreen={toggleFullscreen}
           onOpenInstall={() => setInstallOpen(true)}
+          accountUserLabel={authUser ? authUser.displayName || authUser.email || 'متصل' : null}
+          onOpenAccount={() => setAccountOpen(true)}
           onClose={() => setScreenOptionsOpen(false)}
         />
 
@@ -1954,6 +2598,32 @@ export default function App() {
                 <Settings className="w-4 h-4 shrink-0" />
                 <span>الإعدادات</span>
               </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setAyahSaveMenu(null);
+                  setAccountOpen(true);
+                }}
+                className="tv-focusable w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer text-right"
+                style={{
+                  backgroundColor: authUser ? 'var(--accent-soft)' : 'var(--bg-elevated)',
+                  color: authUser ? 'var(--accent)' : 'var(--text-primary)',
+                  border: authUser
+                    ? '1px solid var(--accent)'
+                    : '1px solid var(--border-hairline)',
+                }}
+              >
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <Cloud className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)' }} />
+                  <span className="truncate">
+                    {authUser ? 'حسابي · المزامنة السحابية' : 'حساب المشترك (مزامنة)'}
+                  </span>
+                </span>
+                <span className="text-[10px] shrink-0">
+                  {authUser ? 'متصل' : 'دخول'}
+                </span>
+              </button>
             </div>
           </div>
         )}
@@ -2060,6 +2730,8 @@ export default function App() {
           onOpenAdhkar={() => setAdhkarOpen(true)}
           onOpenVoice={() => setVoiceOpen(true)}
           onOpenInstall={() => setInstallOpen(true)}
+          accountUserLabel={authUser ? authUser.displayName || authUser.email || 'متصل' : null}
+          onOpenAccount={() => setAccountOpen(true)}
           onClose={() => setAppearanceOpen(false)}
         />
 
@@ -2077,9 +2749,12 @@ export default function App() {
           open={bookmarksOpen}
           bookmarks={bookmarks}
           onJumpToBookmark={(b) => handleJumpToAyah(b.page, b.globalAyahNumber, false)}
-          onRemoveBookmark={(id) =>
-            setBookmarks((prev) => prev.filter((item) => item.id !== id))
-          }
+          onRemoveBookmark={(id) => {
+            setBookmarks((prev) => prev.filter((item) => item.id !== id));
+            if (authUser && accountProvisionedUid === authUser.uid) {
+              void deleteBookmarkFromCloud(authUser.uid, id).catch(() => {});
+            }
+          }}
           onClose={() => setBookmarksOpen(false)}
         />
 
@@ -2112,7 +2787,32 @@ export default function App() {
             return accepted;
           }}
           onToggleFullscreen={toggleFullscreen}
+          accountUserLabel={authUser ? authUser.displayName || authUser.email || 'متصل' : null}
+          onOpenAccount={() => setAccountOpen(true)}
           onClose={() => setInstallOpen(false)}
+        />
+
+        <AccountModal
+          open={accountOpen}
+          user={authUser}
+          authReady={authReady}
+          syncStatus={syncStatus}
+          deviceKind={deviceKind}
+          onChangeDeviceKind={handleChangeDeviceKind}
+          currentPage={currentPage}
+          stoppingPoint={stoppingPoint}
+          cloudState={cloudState}
+          onSignIn={async () => {
+            await signInWithGoogleAccount();
+            showToast('تم تسجيل الدخول وتفعيل المزامنة السحابية');
+          }}
+          onSignOut={async () => {
+            await signOutAccount();
+            showToast('تم تسجيل الخروج من الحساب');
+          }}
+          onSaveCurrentNow={handleSaveCurrentCloudPosition}
+          onResumeCloudPosition={handleResumeCloudPosition}
+          onClose={() => setAccountOpen(false)}
         />
 
         <OfflineIndicator />

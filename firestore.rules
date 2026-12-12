@@ -1,0 +1,432 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global hardened primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function userDocExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    function isValidDevice(device) {
+      return device is string &&
+        device.size() >= 1 &&
+        device.size() <= 20 &&
+        (device == 'tv' || device == 'phone' || device == 'tablet' || device == 'web');
+    }
+
+    // Entity Validation Blueprints
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'lastDevice', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'photoUrl', 'lastDevice', 'createdAt', 'updatedAt']) &&
+        data.uid is string &&
+        isValidId(data.uid) &&
+        data.uid == userId &&
+        data.uid == request.auth.uid &&
+        data.displayName is string &&
+        data.displayName.size() >= 1 &&
+        data.displayName.size() <= 120 &&
+        (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+        isValidDevice(data.lastDevice) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'createdAt', 'updatedAt']) &&
+        data.uid is string &&
+        isValidId(data.uid) &&
+        data.uid == userId &&
+        data.uid == request.auth.uid &&
+        data.email is string &&
+        data.email.size() >= 3 &&
+        data.email.size() <= 254 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidReadingSyncState(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'currentPage',
+          'lastDevice',
+          'sessionId',
+          'clientUpdatedAt',
+          'hasStoppingPoint',
+          'stoppingSurahNumber',
+          'stoppingSurahName',
+          'stoppingAyahNumber',
+          'stoppingGlobalAyah',
+          'stoppingPage',
+          'stoppingPreview',
+          'stoppingDevice',
+          'stoppingUpdatedAt',
+          'theme',
+          'mushafMode',
+          'numeralStyle',
+          'frameStyle',
+          'frameColor',
+          'fontSize',
+          'spreadMode',
+          'scrollSpeed',
+          'reciterId',
+          'tafsirEdition',
+          'autoAdhkarEnabled',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'currentPage',
+          'lastDevice',
+          'sessionId',
+          'clientUpdatedAt',
+          'hasStoppingPoint',
+          'stoppingSurahNumber',
+          'stoppingSurahName',
+          'stoppingAyahNumber',
+          'stoppingGlobalAyah',
+          'stoppingPage',
+          'stoppingPreview',
+          'stoppingDevice',
+          'stoppingUpdatedAt',
+          'theme',
+          'mushafMode',
+          'numeralStyle',
+          'frameStyle',
+          'frameColor',
+          'fontSize',
+          'spreadMode',
+          'scrollSpeed',
+          'reciterId',
+          'tafsirEdition',
+          'autoAdhkarEnabled',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.uid is string &&
+        isValidId(data.uid) &&
+        data.uid == userId &&
+        data.uid == request.auth.uid &&
+        data.currentPage is int &&
+        data.currentPage >= 1 &&
+        data.currentPage <= 605 &&
+        isValidDevice(data.lastDevice) &&
+        data.sessionId is string &&
+        data.sessionId.size() >= 4 &&
+        data.sessionId.size() <= 64 &&
+        data.sessionId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.clientUpdatedAt is int &&
+        data.clientUpdatedAt >= 0 &&
+        data.hasStoppingPoint is bool &&
+        data.stoppingSurahNumber is int &&
+        data.stoppingSurahNumber >= 0 &&
+        data.stoppingSurahNumber <= 114 &&
+        data.stoppingSurahName is string &&
+        data.stoppingSurahName.size() <= 80 &&
+        data.stoppingAyahNumber is int &&
+        data.stoppingAyahNumber >= 0 &&
+        data.stoppingAyahNumber <= 286 &&
+        data.stoppingGlobalAyah is int &&
+        data.stoppingGlobalAyah >= 0 &&
+        data.stoppingGlobalAyah <= 6236 &&
+        data.stoppingPage is int &&
+        data.stoppingPage >= 0 &&
+        data.stoppingPage <= 605 &&
+        data.stoppingPreview is string &&
+        data.stoppingPreview.size() <= 500 &&
+        isValidDevice(data.stoppingDevice) &&
+        data.stoppingUpdatedAt is int &&
+        data.stoppingUpdatedAt >= 0 &&
+        data.theme is string &&
+        data.theme.size() >= 1 &&
+        data.theme.size() <= 30 &&
+        data.mushafMode is string &&
+        data.mushafMode.size() >= 1 &&
+        data.mushafMode.size() <= 30 &&
+        (data.mushafMode == 'classic' || data.mushafMode == 'tajweed' || data.mushafMode == 'dar-marifah') &&
+        data.numeralStyle is string &&
+        data.numeralStyle.size() >= 1 &&
+        data.numeralStyle.size() <= 20 &&
+        (data.numeralStyle == 'arabic' || data.numeralStyle == 'english') &&
+        data.frameStyle is string &&
+        data.frameStyle.size() >= 1 &&
+        data.frameStyle.size() <= 30 &&
+        data.frameColor is string &&
+        data.frameColor.size() >= 1 &&
+        data.frameColor.size() <= 30 &&
+        data.fontSize is int &&
+        data.fontSize >= 18 &&
+        data.fontSize <= 48 &&
+        data.spreadMode is int &&
+        (data.spreadMode == 1 || data.spreadMode == 2) &&
+        data.scrollSpeed is int &&
+        data.scrollSpeed >= 1 &&
+        data.scrollSpeed <= 10 &&
+        data.reciterId is string &&
+        data.reciterId.size() >= 1 &&
+        data.reciterId.size() <= 60 &&
+        data.tafsirEdition is string &&
+        data.tafsirEdition.size() >= 1 &&
+        data.tafsirEdition.size() <= 60 &&
+        data.autoAdhkarEnabled is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBookmark(data, userId, bookmarkId) {
+      return data.keys().hasAll([
+          'uid',
+          'id',
+          'surahNumber',
+          'surahName',
+          'ayahNumberInSurah',
+          'globalAyahNumber',
+          'page',
+          'versePreview',
+          'savedAtMs',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'id',
+          'surahNumber',
+          'surahName',
+          'ayahNumberInSurah',
+          'globalAyahNumber',
+          'page',
+          'versePreview',
+          'savedAtMs',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.uid is string &&
+        isValidId(data.uid) &&
+        data.uid == userId &&
+        data.uid == request.auth.uid &&
+        data.id is string &&
+        data.id.size() >= 1 &&
+        data.id.size() <= 64 &&
+        data.id.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.id == bookmarkId &&
+        data.surahNumber is int &&
+        data.surahNumber >= 1 &&
+        data.surahNumber <= 114 &&
+        data.surahName is string &&
+        data.surahName.size() >= 1 &&
+        data.surahName.size() <= 80 &&
+        data.ayahNumberInSurah is int &&
+        data.ayahNumberInSurah >= 1 &&
+        data.ayahNumberInSurah <= 286 &&
+        data.globalAyahNumber is int &&
+        data.globalAyahNumber >= 1 &&
+        data.globalAyahNumber <= 6236 &&
+        data.page is int &&
+        data.page >= 1 &&
+        data.page <= 605 &&
+        data.versePreview is string &&
+        data.versePreview.size() >= 1 &&
+        data.versePreview.size() <= 500 &&
+        data.savedAtMs is int &&
+        data.savedAtMs >= 0 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Subscriber root profile
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'lastDevice', 'updatedAt']);
+      allow delete: if false;
+
+      // Isolated PII document (/users/{userId}/private/info)
+      match /private/{docId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(docId) && docId == 'info' && userDocExists(userId);
+        allow list: if false;
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(docId) &&
+          docId == 'info' &&
+          isValidUserPrivateInfo(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          userDocExists(userId);
+        allow update: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(docId) &&
+          docId == 'info' &&
+          isValidUserPrivateInfo(incoming(), userId) &&
+          incoming().uid == existing().uid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt']) &&
+          userDocExists(userId);
+        allow delete: if false;
+      }
+
+      // Cross-device reading progress & preferences (/users/{userId}/sync/reading)
+      match /sync/{docId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(docId) && docId == 'reading' && userDocExists(userId);
+        allow list: if false;
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(docId) &&
+          docId == 'reading' &&
+          isValidReadingSyncState(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          userDocExists(userId);
+        allow update: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(docId) &&
+          docId == 'reading' &&
+          isValidReadingSyncState(incoming(), userId) &&
+          incoming().uid == existing().uid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'currentPage',
+              'lastDevice',
+              'sessionId',
+              'clientUpdatedAt',
+              'hasStoppingPoint',
+              'stoppingSurahNumber',
+              'stoppingSurahName',
+              'stoppingAyahNumber',
+              'stoppingGlobalAyah',
+              'stoppingPage',
+              'stoppingPreview',
+              'stoppingDevice',
+              'stoppingUpdatedAt',
+              'updatedAt'
+            ]) ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'theme',
+              'mushafMode',
+              'numeralStyle',
+              'frameStyle',
+              'frameColor',
+              'fontSize',
+              'spreadMode',
+              'scrollSpeed',
+              'reciterId',
+              'tafsirEdition',
+              'autoAdhkarEnabled',
+              'sessionId',
+              'clientUpdatedAt',
+              'lastDevice',
+              'updatedAt'
+            ]) ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'currentPage',
+              'lastDevice',
+              'sessionId',
+              'clientUpdatedAt',
+              'hasStoppingPoint',
+              'stoppingSurahNumber',
+              'stoppingSurahName',
+              'stoppingAyahNumber',
+              'stoppingGlobalAyah',
+              'stoppingPage',
+              'stoppingPreview',
+              'stoppingDevice',
+              'stoppingUpdatedAt',
+              'theme',
+              'mushafMode',
+              'numeralStyle',
+              'frameStyle',
+              'frameColor',
+              'fontSize',
+              'spreadMode',
+              'scrollSpeed',
+              'reciterId',
+              'tafsirEdition',
+              'autoAdhkarEnabled',
+              'updatedAt'
+            ])
+          ) &&
+          userDocExists(userId);
+        allow delete: if false;
+      }
+
+      // Synced bookmarks subcollection
+      match /bookmarks/{bookmarkId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(bookmarkId) && userDocExists(userId);
+        allow list: if isOwner(userId) && isValidId(userId) && existing().uid == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(bookmarkId) &&
+          isValidBookmark(incoming(), userId, bookmarkId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          userDocExists(userId);
+        allow update: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(bookmarkId) &&
+          isValidBookmark(incoming(), userId, bookmarkId) &&
+          incoming().uid == existing().uid &&
+          incoming().id == existing().id &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'surahNumber',
+            'surahName',
+            'ayahNumberInSurah',
+            'globalAyahNumber',
+            'page',
+            'versePreview',
+            'savedAtMs',
+            'updatedAt'
+          ]) &&
+          userDocExists(userId);
+        allow delete: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(bookmarkId) &&
+          existing().uid == request.auth.uid &&
+          userDocExists(userId);
+      }
+    }
+  }
+}

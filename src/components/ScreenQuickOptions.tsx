@@ -3,6 +3,7 @@ import {
   BookOpen,
   BookmarkCheck,
   ChevronsDown,
+  Cloud,
   Columns2,
   Download,
   FileText,
@@ -62,6 +63,8 @@ interface ScreenQuickOptionsProps {
   onSaveStop: () => void;
   onToggleFullscreen: () => void;
   onOpenInstall: () => void;
+  accountUserLabel: string | null;
+  onOpenAccount: () => void;
   onClose: () => void;
 }
 
@@ -94,6 +97,8 @@ export const ScreenQuickOptions: React.FC<ScreenQuickOptionsProps> = ({
   onSaveStop,
   onToggleFullscreen,
   onOpenInstall,
+  accountUserLabel,
+  onOpenAccount,
   onClose,
 }) => {
   const { formatNum } = useNumeralFormat();
@@ -439,6 +444,23 @@ export const ScreenQuickOptions: React.FC<ScreenQuickOptionsProps> = ({
           >
             {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
             <span>{isFullscreen ? 'إنهاء ملء الشاشة' : 'ملء الشاشة'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              onOpenAccount();
+              onClose();
+            }}
+            className="tv-focusable inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold cursor-pointer"
+            style={{
+              backgroundColor: accountUserLabel ? 'var(--accent-soft)' : 'var(--bg-elevated)',
+              color: accountUserLabel ? 'var(--accent)' : 'var(--text-primary)',
+              border: '1px solid var(--border-hairline)',
+            }}
+          >
+            <Cloud className="w-3.5 h-3.5" />
+            <span>{accountUserLabel ? 'حسابي (متصل)' : 'حساب المشترك'}</span>
           </button>
 
           {!isInstalled && (

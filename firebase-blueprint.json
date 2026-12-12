@@ -1,0 +1,339 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Subscriber root profile document anchored to Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the subscriber.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name of the subscriber.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "photoUrl": {
+          "type": "string",
+          "description": "Optional profile photo URL.",
+          "maxLength": 500
+        },
+        "lastDevice": {
+          "type": "string",
+          "description": "Last active device type for the subscriber.",
+          "enum": ["tv", "phone", "tablet", "web"],
+          "maxLength": 20
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the subscriber account was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest account update."
+        }
+      },
+      "required": ["uid", "displayName", "lastDevice", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated private PII record for the subscriber account.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the subscriber.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Subscriber email address.",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when private info was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when private info was last updated."
+        }
+      },
+      "required": ["uid", "email", "createdAt", "updatedAt"]
+    },
+    "ReadingSyncState": {
+      "title": "ReadingSyncState",
+      "description": "Cross-device synced Quran reading progress, stopping point, and reader preferences.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the subscriber.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "currentPage": {
+          "type": "integer",
+          "description": "Current Mushaf page number (1 to 605)."
+        },
+        "lastDevice": {
+          "type": "string",
+          "description": "Device type that saved this progress.",
+          "enum": ["tv", "phone", "tablet", "web"],
+          "maxLength": 20
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "Client session identifier to distinguish local vs remote device updates.",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "clientUpdatedAt": {
+          "type": "integer",
+          "description": "Client epoch milliseconds when this reading state changed."
+        },
+        "hasStoppingPoint": {
+          "type": "boolean",
+          "description": "Whether a specific ayah stopping point is saved."
+        },
+        "stoppingSurahNumber": {
+          "type": "integer",
+          "description": "Surah number (1 to 114) of the saved stopping point."
+        },
+        "stoppingSurahName": {
+          "type": "string",
+          "description": "Arabic Surah name of the saved stopping point.",
+          "maxLength": 80
+        },
+        "stoppingAyahNumber": {
+          "type": "integer",
+          "description": "Ayah number within Surah of the saved stopping point."
+        },
+        "stoppingGlobalAyah": {
+          "type": "integer",
+          "description": "Global Ayah number (1 to 6236) of the saved stopping point."
+        },
+        "stoppingPage": {
+          "type": "integer",
+          "description": "Mushaf page number (1 to 605) of the saved stopping point."
+        },
+        "stoppingPreview": {
+          "type": "string",
+          "description": "Short excerpt of the saved ayah.",
+          "maxLength": 500
+        },
+        "stoppingDevice": {
+          "type": "string",
+          "description": "Device type where the stopping point was saved.",
+          "enum": ["tv", "phone", "tablet", "web"],
+          "maxLength": 20
+        },
+        "stoppingUpdatedAt": {
+          "type": "integer",
+          "description": "Client epoch milliseconds when stopping point was saved."
+        },
+        "theme": {
+          "type": "string",
+          "description": "Selected Mushaf theme ID.",
+          "maxLength": 30
+        },
+        "mushafMode": {
+          "type": "string",
+          "description": "Selected Mushaf script/tajweed mode.",
+          "enum": ["classic", "tajweed", "dar-marifah"],
+          "maxLength": 30
+        },
+        "numeralStyle": {
+          "type": "string",
+          "description": "Numeral rendering style.",
+          "enum": ["arabic", "english"],
+          "maxLength": 20
+        },
+        "frameStyle": {
+          "type": "string",
+          "description": "Page frame style ID.",
+          "maxLength": 30
+        },
+        "frameColor": {
+          "type": "string",
+          "description": "Classic frame color ID.",
+          "maxLength": 30
+        },
+        "fontSize": {
+          "type": "integer",
+          "description": "Reader font size in pixels (18 to 48)."
+        },
+        "spreadMode": {
+          "type": "integer",
+          "description": "1 or 2 page spread mode."
+        },
+        "scrollSpeed": {
+          "type": "integer",
+          "description": "Auto-scroll speed (1 to 10)."
+        },
+        "reciterId": {
+          "type": "string",
+          "description": "Selected Quran reciter identifier.",
+          "maxLength": 60
+        },
+        "tafsirEdition": {
+          "type": "string",
+          "description": "Selected Tafsir edition identifier.",
+          "maxLength": 60
+        },
+        "autoAdhkarEnabled": {
+          "type": "boolean",
+          "description": "Whether floating auto-adhkar reminders are enabled."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when sync doc was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when sync doc was last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "currentPage",
+        "lastDevice",
+        "sessionId",
+        "clientUpdatedAt",
+        "hasStoppingPoint",
+        "stoppingSurahNumber",
+        "stoppingSurahName",
+        "stoppingAyahNumber",
+        "stoppingGlobalAyah",
+        "stoppingPage",
+        "stoppingPreview",
+        "stoppingDevice",
+        "stoppingUpdatedAt",
+        "theme",
+        "mushafMode",
+        "numeralStyle",
+        "frameStyle",
+        "frameColor",
+        "fontSize",
+        "spreadMode",
+        "scrollSpeed",
+        "reciterId",
+        "tafsirEdition",
+        "autoAdhkarEnabled",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BookmarkRecord": {
+      "title": "BookmarkRecord",
+      "description": "Subscriber bookmarked ayah synced across devices.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the subscriber.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "description": "Bookmark document identifier.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "surahNumber": {
+          "type": "integer",
+          "description": "Surah number (1 to 114)."
+        },
+        "surahName": {
+          "type": "string",
+          "description": "Arabic Surah name.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "ayahNumberInSurah": {
+          "type": "integer",
+          "description": "Ayah number within Surah."
+        },
+        "globalAyahNumber": {
+          "type": "integer",
+          "description": "Global Ayah number (1 to 6236)."
+        },
+        "page": {
+          "type": "integer",
+          "description": "Mushaf page number (1 to 605)."
+        },
+        "versePreview": {
+          "type": "string",
+          "description": "Short excerpt of the bookmarked ayah.",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "savedAtMs": {
+          "type": "integer",
+          "description": "Client epoch milliseconds when bookmark was saved."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when bookmark was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when bookmark was last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "id",
+        "surahNumber",
+        "surahName",
+        "ayahNumberInSurah",
+        "globalAyahNumber",
+        "page",
+        "versePreview",
+        "savedAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Subscriber profile document keyed by Firebase Auth UID."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Isolated PII document (`info`) for the subscriber's verified email."
+    },
+    "/users/{userId}/sync/{docId}": {
+      "schema": { "$ref": "#/entities/ReadingSyncState" },
+      "description": "Synced reading position (`reading`), stopping point, and reader preferences."
+    },
+    "/users/{userId}/bookmarks/{bookmarkId}": {
+      "schema": { "$ref": "#/entities/BookmarkRecord" },
+      "description": "Subcollection of bookmarked ayahs synced across TV and phone."
+    }
+  }
+}

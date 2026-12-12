@@ -1,0 +1,436 @@
+import React, { useState } from 'react';
+import type { User } from 'firebase/auth';
+import {
+  BookmarkCheck,
+  CheckCircle2,
+  Cloud,
+  Laptop,
+  LogIn,
+  LogOut,
+  RefreshCw,
+  Smartphone,
+  Tablet,
+  Tv,
+  UserCircle2,
+  X,
+} from 'lucide-react';
+import type { StoppingPoint } from '../types/quran';
+import {
+  getDeviceLabelAr,
+  type CloudReadingState,
+  type DeviceKind,
+} from '../services/syncService';
+import { useNumeralFormat } from '../context/NumeralContext';
+
+interface AccountModalProps {
+  open: boolean;
+  user: User | null;
+  authReady: boolean;
+  syncStatus: 'idle' | 'syncing' | 'synced' | 'error';
+  deviceKind: DeviceKind;
+  onChangeDeviceKind: (kind: DeviceKind) => void;
+  currentPage: number;
+  stoppingPoint: StoppingPoint | null;
+  cloudState: CloudReadingState | null;
+  onSignIn: () => Promise<void>;
+  onSignOut: () => Promise<void>;
+  onSaveCurrentNow: () => Promise<void>;
+  onResumeCloudPosition: () => void;
+  onClose: () => void;
+}
+
+const DEVICE_OPTIONS: Array<{ id: DeviceKind; label: string; icon: typeof Tv }> = [
+  { id: 'tv', label: 'التلفاز', icon: Tv },
+  { id: 'phone', label: 'الهاتف', icon: Smartphone },
+  { id: 'tablet', label: 'لوحي', icon: Tablet },
+  { id: 'web', label: 'كمبيوتر', icon: Laptop },
+];
+
+export const AccountModal: React.FC<AccountModalProps> = ({
+  open,
+  user,
+  authReady,
+  syncStatus,
+  deviceKind,
+  onChangeDeviceKind,
+  currentPage,
+  stoppingPoint,
+  cloudState,
+  onSignIn,
+  onSignOut,
+  onSaveCurrentNow,
+  onResumeCloudPosition,
+  onClose,
+}) => {
+  const { formatNum } = useNumeralFormat();
+  const [busy, setBusy] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  if (!open) return null;
+
+  const cloudStopping = cloudState?.stoppingPoint ?? stoppingPoint;
+  const cloudPage = cloudStopping?.page ?? cloudState?.currentPage ?? null;
+  const cloudSourceDevice = cloudStopping?.device ?? cloudState?.lastDevice;
+
+  const handleSignInClick = async () => {
+    setErrorMsg(null);
+    setBusy(true);
+    try {
+      await onSignIn();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.includes('popup-closed-by-user') || msg.includes('cancelled-popup-request')) {
+        setErrorMsg('تم إغلاق نافذة تسجيل الدخول قبل إتمام العملية.');
+      } else if (msg.includes('popup-blocked')) {
+        setErrorMsg('يرجى السماح بالنوافذ المنبثقة في المتصفح لإتمام تسجيل الدخول.');
+      } else {
+        setErrorMsg('تعذر تسجيل الدخول حالياً. يرجى المحاولة مرة أخرى.');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSaveNowClick = async () => {
+    setErrorMsg(null);
+    setBusy(true);
+    try {
+      await onSaveCurrentNow();
+    } catch {
+      setErrorMsg('تعذر حفظ الموضع في السحابة حالياً.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSignOutClick = async () => {
+    setErrorMsg(null);
+    setBusy(true);
+    try {
+      await onSignOut();
+    } catch {
+      setErrorMsg('تعذر تسجيل الخروج حالياً.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const formatTime = (ts?: number) => {
+    if (!ts) return '';
+    try {
+      return new Intl.DateTimeFormat('ar-SA', {
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      }).format(new Date(ts));
+    } catch {
+      return '';
+    }
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="حساب المشترك والمزامنة"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-sm p-4"
+      onClick={onClose}
+    >
+      <div
+        dir="rtl"
+        className="w-full max-w-md max-h-[88vh] overflow-y-auto rounded-2xl p-5 shadow-2xl space-y-4"
+        style={{
+          backgroundColor: 'var(--bg-surface)',
+          border: '1px solid var(--accent)',
+          color: 'var(--text-primary)',
+        }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div
+          className="flex items-center justify-between gap-3 pb-3"
+          style={{ borderBottom: '1px solid var(--border-hairline)' }}
+        >
+          <div className="flex items-center gap-2.5">
+            <div
+              className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+              style={{
+                backgroundColor: 'var(--accent-soft)',
+                color: 'var(--accent)',
+              }}
+            >
+              <Cloud className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold">حساب المشترك والمزامنة</h2>
+              <p className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                أكمل القراءة على الهاتف من نفس الموضع المحفوظ على التلفاز
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="إغلاق نافذة الحساب"
+            className="tv-focusable p-2 rounded-lg cursor-pointer"
+            style={{
+              backgroundColor: 'var(--bg-elevated)',
+              color: 'var(--text-secondary)',
+              border: '1px solid var(--border-hairline)',
+            }}
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Device Identifier Selector (TV / Phone / Tablet / PC) */}
+        <div
+          className="rounded-xl p-3 space-y-2"
+          style={{
+            backgroundColor: 'var(--bg-elevated)',
+            border: '1px solid var(--border-hairline)',
+          }}
+        >
+          <p className="text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
+            هذا الجهاز الحالي:
+          </p>
+          <div className="grid grid-cols-4 gap-1.5">
+            {DEVICE_OPTIONS.map((opt) => {
+              const Icon = opt.icon;
+              const active = deviceKind === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onChangeDeviceKind(opt.id)}
+                  className="tv-focusable flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-xl text-[11px] font-semibold cursor-pointer"
+                  style={{
+                    backgroundColor: active ? 'var(--accent)' : 'var(--bg-surface)',
+                    color: active ? 'var(--accent-fg)' : 'var(--text-primary)',
+                    border: '1px solid var(--border-hairline)',
+                  }}
+                >
+                  <Icon className="w-4 h-4" />
+                  <span>{opt.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {errorMsg && (
+          <div
+            className="rounded-xl p-3 text-xs font-medium"
+            style={{
+              backgroundColor: 'rgba(220, 38, 38, 0.12)',
+              color: '#dc2626',
+              border: '1px solid rgba(220, 38, 38, 0.35)',
+            }}
+          >
+            {errorMsg}
+          </div>
+        )}
+
+        {!authReady ? (
+          <div className="py-8 text-center text-xs" style={{ color: 'var(--text-secondary)' }}>
+            جاري التحقق من حالة الحساب...
+          </div>
+        ) : !user ? (
+          <div className="space-y-4">
+            <div
+              className="rounded-xl p-4 space-y-2 text-xs leading-relaxed"
+              style={{
+                backgroundColor: 'var(--bg-elevated)',
+                border: '1px solid var(--border-hairline)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <p className="font-bold text-sm" style={{ color: 'var(--text-primary)' }}>
+                مزامنة فورية بين التلفاز والهاتف
+              </p>
+              <p>
+                سجّل الدخول بنفس حساب Google على شاشة التلفاز وعلى هاتفك؛ سيتم حفظ آخر صفحة وآية
+                توقفت عندها وعلاماتك المرجعية تلقائياً لتكمل القراءة فوراً من أي جهاز.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              disabled={busy}
+              onClick={handleSignInClick}
+              className="tv-focusable w-full flex items-center justify-center gap-2.5 py-3 px-4 rounded-xl text-sm font-bold cursor-pointer disabled:opacity-60"
+              style={{
+                backgroundColor: 'var(--accent)',
+                color: 'var(--accent-fg)',
+              }}
+            >
+              <LogIn className="w-4 h-4" />
+              <span>{busy ? 'جاري تسجيل الدخول...' : 'تسجيل الدخول بحساب Google'}</span>
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-3.5">
+            {/* Signed-in Subscriber Card */}
+            <div
+              className="rounded-xl p-3.5 flex items-center justify-between gap-3"
+              style={{
+                backgroundColor: 'var(--bg-elevated)',
+                border: '1px solid var(--border-hairline)',
+              }}
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                {user.photoURL ? (
+                  <img
+                    src={user.photoURL}
+                    alt={user.displayName || 'المشترك'}
+                    referrerPolicy="no-referrer"
+                    className="w-10 h-10 rounded-full object-cover shrink-0"
+                  />
+                ) : (
+                  <div
+                    className="w-10 h-10 rounded-full flex items-center justify-center shrink-0"
+                    style={{
+                      backgroundColor: 'var(--accent-soft)',
+                      color: 'var(--accent)',
+                    }}
+                  >
+                    <UserCircle2 className="w-6 h-6" />
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <p className="text-sm font-bold truncate">
+                    {user.displayName || 'مشترك المصحف'}
+                  </p>
+                  <p className="text-[11px] truncate" dir="ltr" style={{ color: 'var(--text-secondary)' }}>
+                    {user.email}
+                  </p>
+                </div>
+              </div>
+
+              <span
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-semibold shrink-0"
+                style={{
+                  backgroundColor: 'var(--accent-soft)',
+                  color: 'var(--accent)',
+                }}
+              >
+                {syncStatus === 'syncing' ? (
+                  <RefreshCw className="w-3 h-3 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="w-3 h-3" />
+                )}
+                <span>
+                  {syncStatus === 'syncing'
+                    ? 'جاري الحفظ'
+                    : syncStatus === 'error'
+                    ? 'تعذر المزامنة'
+                    : 'متصل ومتزامن'}
+                </span>
+              </span>
+            </div>
+
+            {/* Saved Cloud Position Card */}
+            <div
+              className="rounded-xl p-3.5 space-y-2.5"
+              style={{
+                backgroundColor: 'var(--accent-soft)',
+                border: '1px solid var(--accent)',
+              }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 text-xs font-bold" style={{ color: 'var(--accent)' }}>
+                  <BookmarkCheck className="w-4 h-4" />
+                  <span>آخر موضع محفوظ في الحساب</span>
+                </span>
+                {cloudSourceDevice && (
+                  <span
+                    className="text-[10px] font-semibold px-2 py-0.5 rounded"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    من {getDeviceLabelAr(cloudSourceDevice)}
+                  </span>
+                )}
+              </div>
+
+              {cloudStopping ? (
+                <div className="space-y-1">
+                  <p className="text-xs font-bold">
+                    {cloudStopping.surahName} · الآية {formatNum(cloudStopping.ayahNumberInSurah)} · صفحة{' '}
+                    {formatNum(cloudStopping.page)}
+                  </p>
+                  {cloudStopping.versePreview && (
+                    <p className="font-quran text-base truncate" style={{ color: 'var(--text-secondary)' }}>
+                      {cloudStopping.versePreview}
+                    </p>
+                  )}
+                  <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                    آخر تحديث: {formatTime(cloudStopping.updatedAt)}
+                  </p>
+                </div>
+              ) : cloudPage ? (
+                <p className="text-xs font-semibold">
+                  الصفحة {formatNum(cloudPage)} من المصحف الشريف
+                </p>
+              ) : (
+                <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                  الصفحة الحالية: {formatNum(currentPage)}
+                </p>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={handleSaveNowClick}
+                  className="tv-focusable py-2 px-3 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-60"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    color: 'var(--text-primary)',
+                    border: '1px solid var(--border-hairline)',
+                  }}
+                >
+                  حفظ موضع الشاشة الآن (ص {formatNum(currentPage)})
+                </button>
+
+                {cloudPage && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onResumeCloudPosition();
+                      onClose();
+                    }}
+                    className="tv-focusable py-2 px-3 rounded-xl text-xs font-bold cursor-pointer"
+                    style={{
+                      backgroundColor: 'var(--accent)',
+                      color: 'var(--accent-fg)',
+                    }}
+                  >
+                    إكمال القراءة من هنا
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              disabled={busy}
+              onClick={handleSignOutClick}
+              className="tv-focusable w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-60"
+              style={{
+                backgroundColor: 'var(--bg-elevated)',
+                color: 'var(--text-secondary)',
+                border: '1px solid var(--border-hairline)',
+              }}
+            >
+              <LogOut className="w-4 h-4" />
+              <span>تسجيل الخروج</span>
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

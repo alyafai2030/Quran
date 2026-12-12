@@ -6,6 +6,7 @@ import {
   Check,
   ChevronDown,
   ChevronsDown,
+  Cloud,
   Columns2,
   FileText,
   Frame,
@@ -86,6 +87,8 @@ interface AppearanceModalProps {
   onOpenAdhkar: () => void;
   onOpenVoice: () => void;
   onOpenInstall: () => void;
+  accountUserLabel: string | null;
+  onOpenAccount: () => void;
   onClose: () => void;
 }
 
@@ -159,6 +162,8 @@ export const AppearanceModal: React.FC<AppearanceModalProps> = ({
   onOpenAdhkar,
   onOpenVoice,
   onOpenInstall,
+  accountUserLabel,
+  onOpenAccount,
   onClose,
 }) => {
   const [expandedSection, setExpandedSection] = useState<SettingsSectionId | null>(null);
@@ -801,6 +806,32 @@ export const AppearanceModal: React.FC<AppearanceModalProps> = ({
 
         {/* Fixed-height scrollable accordion list (never resizes outer window) */}
         <div className="flex-1 overflow-y-auto space-y-1.5 pl-0.5">
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              onOpenAccount();
+            }}
+            className="tv-focusable w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold cursor-pointer text-right"
+            style={{
+              backgroundColor: accountUserLabel ? 'var(--accent-soft)' : 'var(--bg-elevated)',
+              color: accountUserLabel ? 'var(--accent)' : 'var(--text-primary)',
+              border: accountUserLabel
+                ? '1px solid var(--accent)'
+                : '1px solid var(--border-hairline)',
+            }}
+          >
+            <span className="flex items-center gap-2.5 min-w-0">
+              <Cloud className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)' }} />
+              <span className="truncate">
+                {accountUserLabel ? `حسابي: ${accountUserLabel}` : 'حساب المشترك والمزامنة'}
+              </span>
+            </span>
+            <span className="text-[10px] shrink-0">
+              {accountUserLabel ? 'متصل' : 'دخول'}
+            </span>
+          </button>
+
           {SETTINGS_MENU_ITEMS.map((item) => {
             const Icon = item.icon;
             const isOpen = expandedSection === item.id;

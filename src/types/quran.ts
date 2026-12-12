@@ -99,6 +99,7 @@ export interface StoppingPoint {
   page: number;
   versePreview: string;
   updatedAt: number;
+  device?: string;
 }
 
 export interface BookmarkItem extends StoppingPoint {

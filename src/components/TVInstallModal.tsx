@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Check,
+  Cloud,
   Copy,
   Download,
   Maximize2,
@@ -21,6 +22,8 @@ interface TVInstallModalProps {
   platform: DevicePlatform;
   onInstall: () => Promise<boolean>;
   onToggleFullscreen: () => Promise<boolean>;
+  accountUserLabel: string | null;
+  onOpenAccount: () => void;
   onClose: () => void;
 }
 
@@ -34,6 +37,8 @@ export const TVInstallModal: React.FC<TVInstallModalProps> = ({
   platform,
   onInstall,
   onToggleFullscreen,
+  accountUserLabel,
+  onOpenAccount,
   onClose,
 }) => {
   const [activeTab, setActiveTab] = useState<GuideTab>(
@@ -262,6 +267,41 @@ export const TVInstallModal: React.FC<TVInstallModalProps> = ({
               </button>
             </div>
           </div>
+        </div>
+
+        {/* Cross-Device Cloud Account Sync Strip */}
+        <div
+          className="rounded-xl p-4 mb-6 flex flex-wrap items-center justify-between gap-3"
+          style={{
+            backgroundColor: 'var(--accent-soft)',
+            border: '1px solid var(--accent)',
+          }}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Cloud className="w-5 h-5 shrink-0" style={{ color: 'var(--accent)' }} />
+            <div className="min-w-0">
+              <p className="text-xs font-bold">مزامنة القراءة بين التلفاز والهاتف</p>
+              <p className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                {accountUserLabel
+                  ? `متصل بالحساب: ${accountUserLabel}`
+                  : 'سجّل الدخول بحسابك على التلفاز والهاتف لإكمال القراءة من نفس الموضع'}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              onOpenAccount();
+            }}
+            className="tv-focusable px-4 py-2 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer"
+            style={{
+              backgroundColor: 'var(--accent)',
+              color: 'var(--accent-fg)',
+            }}
+          >
+            {accountUserLabel ? 'إدارة الحساب' : 'تسجيل الدخول للمزامنة'}
+          </button>
         </div>
 
         {/* Platform Guide Tabs */}
