@@ -533,16 +533,30 @@ export default function App() {
   const syncVisiblePageFromScroll = useCallback(() => {
     const pageEls = document.querySelectorAll<HTMLElement>('[data-mushaf-page]');
     const anchorY = window.innerHeight * 0.35;
+    let matchedPage: number | null = null;
+    let closestPage: number | null = null;
+    let closestDist = Infinity;
+
     for (const el of pageEls) {
       const rect = el.getBoundingClientRect();
+      const pNum = Number(el.getAttribute('data-mushaf-page'));
+      if (!pNum) continue;
       if (rect.top <= anchorY && rect.bottom >= anchorY) {
-        const pNum = Number(el.getAttribute('data-mushaf-page'));
-        if (pNum && pNum !== currentPageRef.current) {
-          currentPageRef.current = pNum;
-          setCurrentPage(pNum);
-        }
+        matchedPage = pNum;
         break;
       }
+      const center = (rect.top + rect.bottom) / 2;
+      const dist = Math.abs(center - anchorY);
+      if (dist < closestDist) {
+        closestDist = dist;
+        closestPage = pNum;
+      }
+    }
+
+    const activePage = matchedPage ?? closestPage;
+    if (activePage && activePage !== currentPageRef.current) {
+      currentPageRef.current = activePage;
+      setCurrentPage(activePage);
     }
 
     const remaining =
@@ -729,14 +743,44 @@ export default function App() {
     [showToast, formatNum]
   );
 
-  const scrollAyahIntoView = useCallback((globalAyahNumber: number) => {
-    window.setTimeout(() => {
-      const el = document.querySelector(`[data-ayah-global="${globalAyahNumber}"]`);
-      if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }
-    }, 120);
-  }, []);
+  const isAyahCurrentlyVisible = useCallback(
+    (globalAyahNumber: number, pageNumber?: number): boolean => {
+      const selector = pageNumber
+        ? `[data-mushaf-page="${pageNumber}"] [data-ayah-global="${globalAyahNumber}"]`
+        : `[data-ayah-global="${globalAyahNumber}"]`;
+      const els = Array.from(document.querySelectorAll<HTMLElement>(selector));
+      const targets =
+        els.length > 0
+          ? els
+          : Array.from(
+              document.querySelectorAll<HTMLElement>(
+                `[data-ayah-global="${globalAyahNumber}"]`
+              )
+            );
+      return targets.some((el) => {
+        const rect = el.getBoundingClientRect();
+        return rect.bottom > 24 && rect.top < window.innerHeight - 24;
+      });
+    },
+    []
+  );
+
+  const scrollAyahIntoView = useCallback(
+    (globalAyahNumber: number, pageNumber?: number) => {
+      window.setTimeout(() => {
+        const selector = pageNumber
+          ? `[data-mushaf-page="${pageNumber}"] [data-ayah-global="${globalAyahNumber}"]`
+          : `[data-ayah-global="${globalAyahNumber}"]`;
+        const el =
+          document.querySelector(selector) ||
+          document.querySelector(`[data-ayah-global="${globalAyahNumber}"]`);
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      }, 120);
+    },
+    []
+  );
 
   useEffect(() => {
     if (!pendingTargetAyah || visibleAyahs.length === 0) return;
@@ -744,12 +788,12 @@ export default function App() {
     if (match) {
       setSelectedAyah(match);
       if (pendingTargetAyah.openTafsir) setTafsirOpen(true);
-      scrollAyahIntoView(match.number);
+      scrollAyahIntoView(match.number, match.page);
       setPendingTargetAyah(null);
     }
   }, [pendingTargetAyah, visibleAyahs, scrollAyahIntoView]);
 
-  // Play specific Ayah
+  // Play specific Ayah (keeps current scroll position if the ayah is already visible on screen)
   const playAyah = useCallback(
     (ayah: AyahItem) => {
       if (!audioRef.current) {
@@ -768,7 +812,10 @@ export default function App() {
       setPlayingAyah(ayah);
       setSelectedAyah(ayah);
       setIsAudioPlaying(true);
-      scrollAyahIntoView(ayah.number);
+
+      if (!isAyahCurrentlyVisible(ayah.number, ayah.page)) {
+        scrollAyahIntoView(ayah.number, ayah.page);
+      }
 
       audio
         .play()
@@ -787,7 +834,7 @@ export default function App() {
           }
         });
     },
-    [scrollAyahIntoView, showToast]
+    [isAyahCurrentlyVisible, scrollAyahIntoView, showToast]
   );
 
   const pauseAudio = useCallback(() => {
@@ -813,8 +860,8 @@ export default function App() {
       if (idx >= 0 && idx + 1 < visibleAyahs.length) {
         playAyah(visibleAyahs[idx + 1]);
       } else {
-        const nextPageStart = currentPage + spreadMode;
-        if (nextPageStart <= 604) {
+        const nextPageStart = Math.min(604, playingAyah.page + 1);
+        if (playingAyah.page < 604) {
           autoAdvanceAfterLoadRef.current = true;
           navigateToPage(nextPageStart);
         } else {
@@ -827,7 +874,7 @@ export default function App() {
     return () => {
       audio.removeEventListener('ended', handleEnded);
     };
-  }, [playingAyah, visibleAyahs, currentPage, spreadMode, playAyah, navigateToPage]);
+  }, [playingAyah, visibleAyahs, playAyah, navigateToPage]);
 
   useEffect(() => {
     if (autoAdvanceAfterLoadRef.current && !loadingPage && visibleAyahs.length > 0) {
@@ -937,17 +984,40 @@ export default function App() {
     []
   );
 
-  // Find nearest Ayah to a screen Y position when user taps outside a specific ayah span
+  // Find exact or nearest Ayah to a screen Y position on the visible page
   const findNearestAyahForPoint = useCallback(
-    (clientY: number): AyahItem | null => {
+    (clientY: number, targetEl?: HTMLElement | null): AyahItem | null => {
       if (visibleAyahs.length === 0) return null;
-      const ayahEls = Array.from(
-        document.querySelectorAll<HTMLElement>('[data-ayah-global]')
-      );
+
+      // 1. If the tap landed directly on an ayah element, use that exact ayah
+      const directAyahEl = targetEl?.closest<HTMLElement>('[data-ayah-global]');
+      const pageContainer = targetEl?.closest<HTMLElement>('[data-mushaf-page]');
+      const tappedPageNum = pageContainer
+        ? Number(pageContainer.getAttribute('data-mushaf-page'))
+        : null;
+
+      if (directAyahEl) {
+        const num = Number(directAyahEl.getAttribute('data-ayah-global'));
+        const exactMatch =
+          (tappedPageNum
+            ? visibleAyahs.find((a) => a.number === num && a.page === tappedPageNum)
+            : undefined) || visibleAyahs.find((a) => a.number === num);
+        if (exactMatch) return exactMatch;
+      }
+
+      // 2. Otherwise search ayah elements inside the tapped page first (or visible viewport)
+      const scopedEls = pageContainer
+        ? Array.from(pageContainer.querySelectorAll<HTMLElement>('[data-ayah-global]'))
+        : Array.from(document.querySelectorAll<HTMLElement>('[data-ayah-global]'));
+      const allAyahEls =
+        scopedEls.length > 0
+          ? scopedEls
+          : Array.from(document.querySelectorAll<HTMLElement>('[data-ayah-global]'));
+
       let bestEl: HTMLElement | null = null;
       let bestDist = Infinity;
 
-      for (const el of ayahEls) {
+      for (const el of allAyahEls) {
         const rect = el.getBoundingClientRect();
         if (rect.bottom < 0 || rect.top > window.innerHeight) continue;
         const centerY = (rect.top + rect.bottom) / 2;
@@ -959,13 +1029,33 @@ export default function App() {
         }
       }
 
+      if (!bestEl && allAyahEls.length > 0) {
+        for (const el of allAyahEls) {
+          const rect = el.getBoundingClientRect();
+          const centerY = (rect.top + rect.bottom) / 2;
+          const dist = Math.abs(centerY - clientY);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestEl = el;
+          }
+        }
+      }
+
       if (bestEl) {
         const num = Number(bestEl.getAttribute('data-ayah-global'));
-        const match = visibleAyahs.find((a) => a.number === num);
+        const elPage = Number(
+          bestEl.closest<HTMLElement>('[data-mushaf-page]')?.getAttribute('data-mushaf-page')
+        );
+        const match =
+          (elPage
+            ? visibleAyahs.find((a) => a.number === num && a.page === elPage)
+            : undefined) || visibleAyahs.find((a) => a.number === num);
         if (match) return match;
       }
+
+      const fallbackPage = tappedPageNum || currentPageRef.current;
       return (
-        visibleAyahs.find((a) => a.page === currentPageRef.current) ||
+        visibleAyahs.find((a) => a.page === fallbackPage) ||
         selectedAyah ||
         visibleAyahs[0]
       );
@@ -1070,7 +1160,7 @@ export default function App() {
 
     rafId = window.requestAnimationFrame(tick);
 
-    // Tap ANY part of the screen to stop auto-scroll and show the small compact menu
+    // Tap ANY part of the screen to stop auto-scroll right on the visible page & clicked ayah
     const handleScreenTapStop = (e: PointerEvent) => {
       const target = e.target as HTMLElement | null;
       if (target?.closest('[data-autoscroll-control="true"]')) {
@@ -1080,12 +1170,51 @@ export default function App() {
       e.preventDefault();
       e.stopPropagation();
 
+      suppressNextClickRef.current = true;
+      window.setTimeout(() => {
+        suppressNextClickRef.current = false;
+      }, 260);
+
+      syncVisiblePageFromScroll();
+
+      const nearest = findNearestAyahForPoint(e.clientY, target);
+      const anchorPageNum =
+        Number(
+          target
+            ?.closest<HTMLElement>('[data-mushaf-page]')
+            ?.getAttribute('data-mushaf-page')
+        ) ||
+        nearest?.page ||
+        currentPageRef.current;
+
+      const anchorEl =
+        (nearest &&
+          document.querySelector<HTMLElement>(
+            `[data-mushaf-page="${anchorPageNum}"] [data-ayah-global="${nearest.number}"]`
+          )) ||
+        document.querySelector<HTMLElement>(`[data-mushaf-page="${anchorPageNum}"]`);
+      const prevTop = anchorEl ? anchorEl.getBoundingClientRect().top : null;
+
       setAutoScroll(false);
-      const nearest = findNearestAyahForPoint(e.clientY);
+      if (anchorPageNum && anchorPageNum !== currentPageRef.current) {
+        currentPageRef.current = anchorPageNum;
+        setCurrentPage(anchorPageNum);
+      }
+
       if (nearest) {
         openCompactMenuAt(nearest, e.clientX, e.clientY);
       }
       showToast('تم إيقاف التمرير التلقائي');
+
+      if (anchorEl && prevTop !== null) {
+        window.requestAnimationFrame(() => {
+          const nextTop = anchorEl.getBoundingClientRect().top;
+          const delta = nextTop - prevTop;
+          if (Math.abs(delta) > 2) {
+            window.scrollBy(0, delta);
+          }
+        });
+      }
     };
 
     const timerId = window.setTimeout(() => {
@@ -1098,7 +1227,14 @@ export default function App() {
       window.cancelAnimationFrame(rafId);
       window.removeEventListener('pointerdown', handleScreenTapStop, { capture: true });
     };
-  }, [autoScroll, appendNextStreamPage, findNearestAyahForPoint, openCompactMenuAt, showToast]);
+  }, [
+    autoScroll,
+    appendNextStreamPage,
+    syncVisiblePageFromScroll,
+    findNearestAyahForPoint,
+    openCompactMenuAt,
+    showToast,
+  ]);
 
   // Tapping ANY place on the screen opens the small compact menu (Image 2)
   const handleScreenAreaClick = useCallback(
@@ -1121,7 +1257,7 @@ export default function App() {
         return;
       }
 
-      const nearest = findNearestAyahForPoint(e.clientY);
+      const nearest = findNearestAyahForPoint(e.clientY, target);
       if (nearest) {
         openCompactMenuAt(nearest, e.clientX, e.clientY);
       } else if (currentPageRef.current === 605) {
@@ -1412,8 +1548,7 @@ export default function App() {
 
   const showResumeStrip =
     stoppingPoint !== null &&
-    stoppingPoint.page !== currentPage &&
-    !(spreadMode === 2 && stoppingPoint.page === currentPage + 1);
+    !loadedPages.some((p) => p.page === stoppingPoint.page);
 
   const speedInfo = getScrollSpeedInfo(scrollSpeed);
   const isDarkTheme = THEME_OPTIONS.find((t) => t.id === theme)?.isDark ?? false;
@@ -1424,31 +1559,29 @@ export default function App() {
   return (
     <NumeralProvider numeralStyle={numeralStyle}>
       <div className="min-h-screen flex flex-col select-none md:select-text" onClick={handleScreenAreaClick}>
+        {/* Floating Auto-Scroll Banner (fixed so stopping never shifts page scroll position) */}
+        {autoScroll && (
+          <div
+            data-autoscroll-control="true"
+            className="fixed top-3 left-1/2 -translate-x-1/2 z-40 max-w-[92vw] rounded-xl px-4 py-2 shadow-lg flex flex-wrap items-center justify-center gap-3 text-xs md:text-sm pointer-events-none"
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              color: 'var(--text-primary)',
+              border: '1.5px solid var(--accent)',
+            }}
+          >
+            <span>التمرير التلقائي — اضغط على أي جزء من الشاشة للتوقف</span>
+            <span className="font-semibold tabular-nums" style={{ color: 'var(--accent)' }}>
+              السرعة {formatNum(speedInfo.clamped)}/{formatNum(10)} ({speedInfo.label})
+            </span>
+          </div>
+        )}
+
         {/* Main Reading Canvas */}
         <main
           id="top"
-          className={`flex-1 w-full max-w-[1440px] mx-auto px-3 sm:px-5 md:px-8 ${
-            autoScroll ? 'py-3 pb-10' : 'py-5 pb-14'
-          }`}
+          className="flex-1 w-full max-w-[1440px] mx-auto px-3 sm:px-5 md:px-8 py-5 pb-14"
         >
-          {/* Silent Continuous Auto-Scroll Banner */}
-          {autoScroll && (
-            <div
-              data-autoscroll-control="true"
-              className="mb-3 max-w-[780px] mx-auto rounded-xl px-5 py-2 flex flex-wrap items-center justify-between gap-4 text-xs md:text-sm"
-              style={{
-                backgroundColor: 'var(--accent-soft)',
-                color: 'var(--text-primary)',
-                border: '1px solid var(--accent)',
-              }}
-            >
-              <span>التمرير التلقائي المستمر — اضغط على أي جزء من الشاشة للتوقف</span>
-              <span className="font-semibold tabular-nums" style={{ color: 'var(--accent)' }}>
-                السرعة {formatNum(speedInfo.clamped)}/{formatNum(10)} ({speedInfo.label})
-              </span>
-            </div>
-          )}
-
           {/* Quick Resume Last Stopping Point Ribbon */}
           {!autoScroll && showResumeStrip && stoppingPoint && (
             <div
@@ -1534,7 +1667,7 @@ export default function App() {
                       onOpenAyahMenu={openCompactMenuAt}
                       onPlayFromAyah={playAyah}
                       onRetry={loadInitialStream}
-                      continuousMode={autoScroll}
+                      continuousMode={false}
                       isFirstContinuous={rowIdx === 0}
                       isLastContinuous={rowIdx === pageRows.length - 1}
                     />
