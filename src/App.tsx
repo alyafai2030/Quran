@@ -55,7 +55,13 @@ import { TVInstallModal } from './components/TVInstallModal';
 import { AccountModal } from './components/AccountModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { usePWAInstall } from './hooks/usePWAInstall';
-import { auth, signInWithGoogleAccount, signOutAccount } from './firebase';
+import {
+  auth,
+  formatAuthErrorArabic,
+  resolvePendingRedirectSignIn,
+  signInWithGoogleAccount,
+  signOutAccount,
+} from './firebase';
 import {
   deleteBookmarkFromCloud,
   ensureSubscriberDocuments,
@@ -221,6 +227,8 @@ export default function App() {
   const [accountProvisionedUid, setAccountProvisionedUid] = useState<string | null>(null);
   const [deviceKind, setDeviceKind] = useState<DeviceKind>(() => getSavedDeviceKind());
   const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [authRedirectError, setAuthRedirectError] = useState<string | null>(null);
   const [cloudState, setCloudState] = useState<CloudReadingState | null>(null);
   const [cloudSeedTick, setCloudSeedTick] = useState<number>(0);
   const [remoteResumeBanner, setRemoteResumeBanner] = useState<{
@@ -1266,9 +1274,48 @@ export default function App() {
     [authUser]
   );
 
-  // Firebase Auth listener & Master-Gate root document provisioning
+  const provisionSubscriberAccount = useCallback(
+    async (user: User, kind: DeviceKind): Promise<boolean> => {
+      setSyncStatus('syncing');
+      setSyncError(null);
+      try {
+        await ensureSubscriberDocuments(user, kind);
+        setAccountProvisionedUid(user.uid);
+        setSyncStatus('synced');
+        return true;
+      } catch (err) {
+        const raw = err instanceof Error ? err.message : String(err || '');
+        if (raw.includes('permission-denied') || raw.includes('insufficient permissions')) {
+          setSyncError(
+            'تعذر تفعيل مساحة المزامنة السحابية لهذا الحساب. تأكد من التحقق من البريد في حساب Google ثم أعد المحاولة.'
+          );
+        } else {
+          setSyncError(
+            'تعذر الاتصال بقاعدة بيانات المزامنة. تحقق من اتصال الإنترنت ثم اضغط «إعادة محاولة المزامنة».'
+          );
+        }
+        setSyncStatus('error');
+        return false;
+      }
+    },
+    []
+  );
+
+  // Firebase Auth listener, redirect resolution & Master-Gate root document provisioning
   useEffect(() => {
     let active = true;
+
+    void resolvePendingRedirectSignIn().then(({ user: redirectUser, error }) => {
+      if (!active) return;
+      if (error) {
+        setAuthRedirectError(formatAuthErrorArabic(error));
+        setAccountOpen(true);
+      } else if (redirectUser) {
+        setAuthRedirectError(null);
+        showToast('تم تسجيل الدخول وتفعيل المزامنة السحابية');
+      }
+    });
+
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       if (!active) return;
       setAuthUser(user);
@@ -1279,6 +1326,7 @@ export default function App() {
         setCloudState(null);
         setRemoteResumeBanner(null);
         setSyncStatus('idle');
+        setSyncError(null);
         cloudDocExistsRef.current = false;
         hasAppliedInitialCloudSyncRef.current = null;
         mergedBookmarksUidRef.current = null;
@@ -1286,25 +1334,15 @@ export default function App() {
         return;
       }
 
-      setSyncStatus('syncing');
-      try {
-        await ensureSubscriberDocuments(user, getSavedDeviceKind());
-        if (active) {
-          setAccountProvisionedUid(user.uid);
-          setSyncStatus('synced');
-        }
-      } catch {
-        if (active) {
-          setSyncStatus('error');
-        }
-      }
+      setAuthRedirectError(null);
+      await provisionSubscriberAccount(user, getSavedDeviceKind());
     });
 
     return () => {
       active = false;
       unsubscribe();
     };
-  }, []);
+  }, [provisionSubscriberAccount, showToast]);
 
   // Subscribe to real-time cloud reading progress & bookmarks once account doc is ready
   const bookmarksRef = useRef<BookmarkItem[]>(bookmarks);
@@ -1619,7 +1657,11 @@ export default function App() {
   ]);
 
   const handleSaveCurrentCloudPosition = useCallback(async () => {
-    if (!authUser || accountProvisionedUid !== authUser.uid) return;
+    if (!authUser) return;
+    if (accountProvisionedUid !== authUser.uid) {
+      const ok = await provisionSubscriberAccount(authUser, deviceKind);
+      if (!ok) return;
+    }
     const anchorAyah =
       playingAyah ||
       selectedAyah ||
@@ -1660,6 +1702,7 @@ export default function App() {
   }, [
     authUser,
     accountProvisionedUid,
+    provisionSubscriberAccount,
     playingAyah,
     selectedAyah,
     visibleAyahs,
@@ -1936,6 +1979,9 @@ export default function App() {
         e.preventDefault();
         const targetAyah = playingAyah || selectedAyah || visibleAyahs[0];
         if (targetAyah) saveStoppingPoint(targetAyah);
+      } else if (e.key === 'u' || e.key === 'U') {
+        e.preventDefault();
+        setAccountOpen(true);
       } else if (e.key === '+' || e.key === '=') {
         e.preventDefault();
         setFontSize((f) => Math.min(40, f + 2));
@@ -2157,6 +2203,38 @@ export default function App() {
               السرعة {formatNum(speedInfo.clamped)}/{formatNum(10)} ({speedInfo.label})
             </span>
           </div>
+        )}
+
+        {/* Subtle Corner Account / Cloud Sync Trigger (Always accessible on Phone & TV) */}
+        {!autoScroll && (
+          <button
+            type="button"
+            data-screen-ui="true"
+            onClick={(e) => {
+              e.stopPropagation();
+              setAyahSaveMenu(null);
+              setAccountOpen(true);
+            }}
+            aria-label="حساب المشترك والمزامنة"
+            className="tv-focusable fixed top-3 left-3 z-30 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] font-semibold shadow-sm backdrop-blur-md cursor-pointer transition-opacity opacity-85 hover:opacity-100"
+            style={{
+              backgroundColor: authUser ? 'var(--accent-soft)' : 'var(--bg-surface)',
+              color: authUser ? 'var(--accent)' : 'var(--text-primary)',
+              border: authUser
+                ? '1px solid var(--accent)'
+                : '1px solid var(--border-hairline)',
+            }}
+          >
+            <Cloud className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
+            <span className="hidden sm:inline">
+              {authUser
+                ? syncStatus === 'error'
+                  ? 'حسابي (تعذر المزامنة)'
+                  : 'حسابي · متصل'
+                : 'تسجيل الدخول للمزامنة'}
+            </span>
+            <span className="sm:hidden">{authUser ? 'حسابي' : 'الحساب'}</span>
+          </button>
         )}
 
         {/* Main Reading Canvas */}
@@ -2434,6 +2512,32 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
+                  setAyahSaveMenu(null);
+                  setAccountOpen(true);
+                }}
+                className="tv-focusable w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer text-right"
+                style={{
+                  backgroundColor: authUser ? 'var(--accent-soft)' : 'var(--bg-elevated)',
+                  color: authUser ? 'var(--accent)' : 'var(--text-primary)',
+                  border: authUser
+                    ? '1px solid var(--accent)'
+                    : '1px solid var(--border-hairline)',
+                }}
+              >
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <Cloud className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)' }} />
+                  <span className="truncate">
+                    {authUser ? 'حسابي · المزامنة السحابية' : 'حساب المشترك (تسجيل الدخول)'}
+                  </span>
+                </span>
+                <span className="text-[10px] shrink-0">
+                  {authUser ? (syncStatus === 'error' ? 'إعادة' : 'متصل') : 'دخول'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
                   handleToggleBookmark(ayahSaveMenu.ayah);
                   setAyahSaveMenu(null);
                 }}
@@ -2597,32 +2701,6 @@ export default function App() {
               >
                 <Settings className="w-4 h-4 shrink-0" />
                 <span>الإعدادات</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setAyahSaveMenu(null);
-                  setAccountOpen(true);
-                }}
-                className="tv-focusable w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer text-right"
-                style={{
-                  backgroundColor: authUser ? 'var(--accent-soft)' : 'var(--bg-elevated)',
-                  color: authUser ? 'var(--accent)' : 'var(--text-primary)',
-                  border: authUser
-                    ? '1px solid var(--accent)'
-                    : '1px solid var(--border-hairline)',
-                }}
-              >
-                <span className="flex items-center gap-2.5 min-w-0">
-                  <Cloud className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)' }} />
-                  <span className="truncate">
-                    {authUser ? 'حسابي · المزامنة السحابية' : 'حساب المشترك (مزامنة)'}
-                  </span>
-                </span>
-                <span className="text-[10px] shrink-0">
-                  {authUser ? 'متصل' : 'دخول'}
-                </span>
               </button>
             </div>
           </div>
@@ -2797,18 +2875,31 @@ export default function App() {
           user={authUser}
           authReady={authReady}
           syncStatus={syncStatus}
+          syncError={syncError}
+          initialAuthError={authRedirectError}
           deviceKind={deviceKind}
           onChangeDeviceKind={handleChangeDeviceKind}
           currentPage={currentPage}
           stoppingPoint={stoppingPoint}
           cloudState={cloudState}
-          onSignIn={async () => {
-            await signInWithGoogleAccount();
-            showToast('تم تسجيل الدخول وتفعيل المزامنة السحابية');
+          onSignIn={async (mode = 'auto') => {
+            setAuthRedirectError(null);
+            const outcome = await signInWithGoogleAccount(mode);
+            if (outcome.status === 'signed_in') {
+              showToast('تم تسجيل الدخول وتفعيل المزامنة السحابية');
+            }
+            return outcome;
           }}
           onSignOut={async () => {
             await signOutAccount();
             showToast('تم تسجيل الخروج من الحساب');
+          }}
+          onRetrySync={async () => {
+            if (!authUser) return;
+            const ok = await provisionSubscriberAccount(authUser, deviceKind);
+            if (ok) {
+              showToast('تمت مزامنة الحساب بنجاح');
+            }
           }}
           onSaveCurrentNow={handleSaveCurrentCloudPosition}
           onResumeCloudPosition={handleResumeCloudPosition}

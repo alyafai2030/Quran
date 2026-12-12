@@ -1,9 +1,13 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
+  AlertCircle,
   BookmarkCheck,
+  Check,
   CheckCircle2,
   Cloud,
+  Copy,
+  ExternalLink,
   Laptop,
   LogIn,
   LogOut,
@@ -20,6 +24,7 @@ import {
   type CloudReadingState,
   type DeviceKind,
 } from '../services/syncService';
+import { formatAuthErrorArabic, isRunningInIframe, type SignInOutcome } from '../firebase';
 import { useNumeralFormat } from '../context/NumeralContext';
 
 interface AccountModalProps {
@@ -27,13 +32,16 @@ interface AccountModalProps {
   user: User | null;
   authReady: boolean;
   syncStatus: 'idle' | 'syncing' | 'synced' | 'error';
+  syncError: string | null;
+  initialAuthError: string | null;
   deviceKind: DeviceKind;
   onChangeDeviceKind: (kind: DeviceKind) => void;
   currentPage: number;
   stoppingPoint: StoppingPoint | null;
   cloudState: CloudReadingState | null;
-  onSignIn: () => Promise<void>;
+  onSignIn: (mode?: 'auto' | 'popup' | 'redirect') => Promise<SignInOutcome>;
   onSignOut: () => Promise<void>;
+  onRetrySync: () => Promise<void>;
   onSaveCurrentNow: () => Promise<void>;
   onResumeCloudPosition: () => void;
   onClose: () => void;
@@ -51,6 +59,8 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   user,
   authReady,
   syncStatus,
+  syncError,
+  initialAuthError,
   deviceKind,
   onChangeDeviceKind,
   currentPage,
@@ -58,6 +68,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   cloudState,
   onSignIn,
   onSignOut,
+  onRetrySync,
   onSaveCurrentNow,
   onResumeCloudPosition,
   onClose,
@@ -65,27 +76,45 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   const { formatNum } = useNumeralFormat();
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [copiedUrl, setCopiedUrl] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setErrorMsg(initialAuthError);
+    }
+  }, [open, initialAuthError]);
 
   if (!open) return null;
 
   const cloudStopping = cloudState?.stoppingPoint ?? stoppingPoint;
   const cloudPage = cloudStopping?.page ?? cloudState?.currentPage ?? null;
   const cloudSourceDevice = cloudStopping?.device ?? cloudState?.lastDevice;
+  const inIframe = isRunningInIframe();
+  const directUrl =
+    typeof window !== 'undefined' ? window.location.href.split('#')[0] : '';
 
-  const handleSignInClick = async () => {
+  const handleSignInClick = async (mode: 'auto' | 'redirect') => {
     setErrorMsg(null);
     setBusy(true);
     try {
-      await onSignIn();
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
-      if (msg.includes('popup-closed-by-user') || msg.includes('cancelled-popup-request')) {
-        setErrorMsg('تم إغلاق نافذة تسجيل الدخول قبل إتمام العملية.');
-      } else if (msg.includes('popup-blocked')) {
-        setErrorMsg('يرجى السماح بالنوافذ المنبثقة في المتصفح لإتمام تسجيل الدخول.');
-      } else {
-        setErrorMsg('تعذر تسجيل الدخول حالياً. يرجى المحاولة مرة أخرى.');
+      const outcome = await onSignIn(mode);
+      if (outcome.status === 'redirecting') {
+        return;
       }
+    } catch (err) {
+      setErrorMsg(formatAuthErrorArabic(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRetrySyncClick = async () => {
+    setErrorMsg(null);
+    setBusy(true);
+    try {
+      await onRetrySync();
+    } catch {
+      setErrorMsg('تعذر إعادة المزامنة مع السحابة حالياً.');
     } finally {
       setBusy(false);
     }
@@ -115,6 +144,17 @@ export const AccountModal: React.FC<AccountModalProps> = ({
     }
   };
 
+  const handleCopyUrl = async () => {
+    if (!directUrl) return;
+    try {
+      await navigator.clipboard.writeText(directUrl);
+      setCopiedUrl(true);
+      window.setTimeout(() => setCopiedUrl(false), 2200);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
   const formatTime = (ts?: number) => {
     if (!ts) return '';
     try {
@@ -127,6 +167,8 @@ export const AccountModal: React.FC<AccountModalProps> = ({
     }
   };
 
+  const displayedError = errorMsg || (user && syncStatus === 'error' ? syncError : null);
+
   return (
     <div
       role="dialog"
@@ -137,7 +179,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
     >
       <div
         dir="rtl"
-        className="w-full max-w-md max-h-[88vh] overflow-y-auto rounded-2xl p-5 shadow-2xl space-y-4"
+        className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl p-5 shadow-2xl space-y-4"
         style={{
           backgroundColor: 'var(--bg-surface)',
           border: '1px solid var(--accent)',
@@ -218,16 +260,34 @@ export const AccountModal: React.FC<AccountModalProps> = ({
           </div>
         </div>
 
-        {errorMsg && (
+        {displayedError && (
           <div
-            className="rounded-xl p-3 text-xs font-medium"
+            className="rounded-xl p-3 text-xs font-medium space-y-2 leading-relaxed"
             style={{
               backgroundColor: 'rgba(220, 38, 38, 0.12)',
               color: '#dc2626',
               border: '1px solid rgba(220, 38, 38, 0.35)',
             }}
           >
-            {errorMsg}
+            <div className="flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{displayedError}</span>
+            </div>
+            {user && syncStatus === 'error' && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleRetrySyncClick}
+                className="tv-focusable inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer"
+                style={{
+                  backgroundColor: '#dc2626',
+                  color: '#ffffff',
+                }}
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${busy ? 'animate-spin' : ''}`} />
+                <span>إعادة محاولة المزامنة الآن</span>
+              </button>
+            )}
           </div>
         )}
 
@@ -236,9 +296,9 @@ export const AccountModal: React.FC<AccountModalProps> = ({
             جاري التحقق من حالة الحساب...
           </div>
         ) : !user ? (
-          <div className="space-y-4">
+          <div className="space-y-3">
             <div
-              className="rounded-xl p-4 space-y-2 text-xs leading-relaxed"
+              className="rounded-xl p-3.5 space-y-1.5 text-xs leading-relaxed"
               style={{
                 backgroundColor: 'var(--bg-elevated)',
                 border: '1px solid var(--border-hairline)',
@@ -257,7 +317,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
             <button
               type="button"
               disabled={busy}
-              onClick={handleSignInClick}
+              onClick={() => handleSignInClick('auto')}
               className="tv-focusable w-full flex items-center justify-center gap-2.5 py-3 px-4 rounded-xl text-sm font-bold cursor-pointer disabled:opacity-60"
               style={{
                 backgroundColor: 'var(--accent)',
@@ -267,6 +327,65 @@ export const AccountModal: React.FC<AccountModalProps> = ({
               <LogIn className="w-4 h-4" />
               <span>{busy ? 'جاري تسجيل الدخول...' : 'تسجيل الدخول بحساب Google'}</span>
             </button>
+
+            {!inIframe && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => handleSignInClick('redirect')}
+                className="tv-focusable w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-60"
+                style={{
+                  backgroundColor: 'var(--bg-elevated)',
+                  color: 'var(--text-primary)',
+                  border: '1px solid var(--border-hairline)',
+                }}
+              >
+                <ExternalLink className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                <span>الدخول عبر إعادة التوجيه (مناسب للهاتف والتلفاز)</span>
+              </button>
+            )}
+
+            <div
+              className="rounded-xl p-3 space-y-2 text-[11px] leading-relaxed"
+              style={{
+                backgroundColor: 'var(--bg-elevated)',
+                border: '1px solid var(--border-hairline)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <p>
+                {inIframe
+                  ? 'إذا كنت داخل معاينة مضمنة أو متصفح داخلي لتطبيق، انسخ الرابط وافتحه في متصفح Chrome أو Safari على الهاتف أو متصفح التلفاز لإتمام الدخول:'
+                  : 'ملاحظة للهاتف والتلفاز: إذا لم تظهر نافذة Google، استخدم زر «الدخول عبر إعادة التوجيه» أو افتح الرابط مباشرة في متصفح Chrome / Safari:'}
+              </p>
+              {directUrl && (
+                <div className="flex items-center gap-2">
+                  <code
+                    dir="ltr"
+                    className="flex-1 min-w-0 truncate px-2.5 py-1.5 rounded-lg text-[10px] font-mono"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      color: 'var(--text-primary)',
+                      border: '1px solid var(--border-hairline)',
+                    }}
+                  >
+                    {directUrl}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={handleCopyUrl}
+                    className="tv-focusable inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold shrink-0 cursor-pointer"
+                    style={{
+                      backgroundColor: 'var(--accent-soft)',
+                      color: 'var(--accent)',
+                    }}
+                  >
+                    {copiedUrl ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                    <span>{copiedUrl ? 'تم النسخ' : 'نسخ'}</span>
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         ) : (
           <div className="space-y-3.5">
@@ -310,12 +429,15 @@ export const AccountModal: React.FC<AccountModalProps> = ({
               <span
                 className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-semibold shrink-0"
                 style={{
-                  backgroundColor: 'var(--accent-soft)',
-                  color: 'var(--accent)',
+                  backgroundColor:
+                    syncStatus === 'error' ? 'rgba(220,38,38,0.12)' : 'var(--accent-soft)',
+                  color: syncStatus === 'error' ? '#dc2626' : 'var(--accent)',
                 }}
               >
                 {syncStatus === 'syncing' ? (
                   <RefreshCw className="w-3 h-3 animate-spin" />
+                ) : syncStatus === 'error' ? (
+                  <AlertCircle className="w-3 h-3" />
                 ) : (
                   <CheckCircle2 className="w-3 h-3" />
                 )}
