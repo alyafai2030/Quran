@@ -1,11 +1,14 @@
 import React, { useMemo } from 'react';
 import type {
   AyahItem,
+  BookmarkColorId,
+  BookmarkItem,
+  BookmarkShapeId,
   MushafMode,
   MushafPageData,
   StoppingPoint,
 } from '../types/quran';
-import { splitBismillah } from '../data/quranConfig';
+import { getBookmarkColorHex, splitBismillah } from '../data/quranConfig';
 import { useNumeralFormat } from '../context/NumeralContext';
 import {
   DAR_MARIFAH_RULES,
@@ -14,6 +17,7 @@ import {
   TAJWEED_RULES,
   type TajweedSegment,
 } from '../data/tajweedParser';
+import { BookmarkMarkerIcon } from './BookmarkMarkerIcon';
 
 interface OpeningMushafPageProps {
   pageData: MushafPageData;
@@ -23,6 +27,9 @@ interface OpeningMushafPageProps {
   playingAyahNumber: number | null;
   stoppingPoint: StoppingPoint | null;
   bookmarkedNumbers: Set<number>;
+  bookmarkedByAyah?: Map<number, BookmarkItem>;
+  defaultBookmarkShape?: BookmarkShapeId;
+  defaultBookmarkColor?: BookmarkColorId;
   onOpenAyahMenu: (ayah: AyahItem, clientX: number, clientY: number) => void;
   onPlayFromAyah: (ayah: AyahItem) => void;
   continuousMode?: boolean;
@@ -311,6 +318,9 @@ export const OpeningMushafPage: React.FC<OpeningMushafPageProps> = ({
   playingAyahNumber,
   stoppingPoint,
   bookmarkedNumbers,
+  bookmarkedByAyah,
+  defaultBookmarkShape = 'ribbon',
+  defaultBookmarkColor = 'red',
   onOpenAyahMenu,
   onPlayFromAyah,
   continuousMode = false,
@@ -961,7 +971,8 @@ export const OpeningMushafPage: React.FC<OpeningMushafPageProps> = ({
                         const isPlaying = playingAyahNumber === ayah.number;
                         const isHighlighted = highlightedAyahNumber === ayah.number;
                         const isStoppingPoint = stoppingPoint?.globalAyahNumber === ayah.number;
-                        const isBookmarked = bookmarkedNumbers.has(ayah.number);
+                        const bookmarkEntry = bookmarkedByAyah?.get(ayah.number);
+                        const isBookmarked = Boolean(bookmarkEntry) || bookmarkedNumbers.has(ayah.number);
 
                         return (
                           <span
@@ -1024,7 +1035,7 @@ export const OpeningMushafPage: React.FC<OpeningMushafPageProps> = ({
                                 }}
                                 title="خيارات الآية"
                                 aria-label={`خيارات الآية ${ayah.numberInSurah}`}
-                                className="tv-focusable inline cursor-pointer align-middle focus:outline-none"
+                                className="tv-focusable relative inline-flex items-center cursor-pointer align-middle focus:outline-none"
                               >
                                 <OpeningAyahRosette
                                   label={formatNum(ayah.numberInSurah)}
@@ -1034,6 +1045,20 @@ export const OpeningMushafPage: React.FC<OpeningMushafPageProps> = ({
                                   isDarMarifah={isDarMarifah}
                                   isDarkTheme={isDarkTheme}
                                 />
+                                {isBookmarked && (
+                                  <span
+                                    aria-hidden="true"
+                                    className="pointer-events-none absolute -top-2 left-1/2 -translate-x-1/2 z-10 drop-shadow-sm"
+                                  >
+                                    <BookmarkMarkerIcon
+                                      shape={bookmarkEntry?.shape || defaultBookmarkShape}
+                                      hex={getBookmarkColorHex(
+                                        bookmarkEntry?.color || defaultBookmarkColor
+                                      )}
+                                      size={14}
+                                    />
+                                  </span>
+                                )}
                               </button>
                             )}
                           </span>

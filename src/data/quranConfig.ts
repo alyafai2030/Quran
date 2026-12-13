@@ -1,4 +1,10 @@
-import type { FrameStyle, NumeralStyle, ThemeId } from '../types/quran';
+import type {
+  BookmarkColorId,
+  BookmarkShapeId,
+  FrameStyle,
+  NumeralStyle,
+  ThemeId,
+} from '../types/quran';
 
 export interface ThemeOption {
   id: ThemeId;
@@ -251,6 +257,37 @@ export const FRAME_COLOR_OPTIONS: Array<{
   { id: 'teal', name: 'فيروزي هادئ', hex: '#0f766e' },
   { id: 'silver', name: 'فضي هادئ', hex: '#64748b' },
 ];
+
+export const BOOKMARK_COLOR_OPTIONS: Array<{
+  id: BookmarkColorId;
+  name: string;
+  hex: string;
+}> = [
+  { id: 'red', name: 'أحمر', hex: '#ef4444' },
+  { id: 'green', name: 'أخضر', hex: '#22c55e' },
+  { id: 'orange', name: 'برتقالي', hex: '#f97316' },
+  { id: 'purple', name: 'بنفسجي', hex: '#d946ef' },
+  { id: 'blue', name: 'أزرق', hex: '#06b6d4' },
+  { id: 'gold', name: 'ذهبي', hex: '#eab308' },
+];
+
+export const BOOKMARK_SHAPE_OPTIONS: Array<{
+  id: BookmarkShapeId;
+  name: string;
+}> = [
+  { id: 'ribbon', name: 'فاصلة' },
+  { id: 'star', name: 'نجمة' },
+  { id: 'heart', name: 'قلب' },
+  { id: 'flag', name: 'علم' },
+  { id: 'badge', name: 'شارة' },
+];
+
+export function getBookmarkColorHex(colorId?: BookmarkColorId): string {
+  return (
+    BOOKMARK_COLOR_OPTIONS.find((c) => c.id === colorId)?.hex ??
+    BOOKMARK_COLOR_OPTIONS[0].hex
+  );
+}
 
 export const SURAH_START_PAGES: number[] = [
   1, 2, 50, 77, 106, 128, 151, 177, 187, 208, 221, 235, 249, 255, 262, 267, 282,

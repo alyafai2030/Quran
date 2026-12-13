@@ -102,9 +102,15 @@ export interface StoppingPoint {
   device?: string;
 }
 
+export type BookmarkShapeId = 'ribbon' | 'star' | 'heart' | 'flag' | 'badge';
+
+export type BookmarkColorId = 'red' | 'green' | 'orange' | 'purple' | 'blue' | 'gold';
+
 export interface BookmarkItem extends StoppingPoint {
   id: string;
   label?: string;
+  color?: BookmarkColorId;
+  shape?: BookmarkShapeId;
 }
 
 export interface SearchMatch {

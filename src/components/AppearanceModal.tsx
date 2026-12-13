@@ -28,6 +28,8 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  BookmarkColorId,
+  BookmarkShapeId,
   FrameColorId,
   FrameStyle,
   MushafMode,
@@ -37,8 +39,11 @@ import type {
   ThemeId,
 } from '../types/quran';
 import {
+  BOOKMARK_COLOR_OPTIONS,
+  BOOKMARK_SHAPE_OPTIONS,
   FRAME_COLOR_OPTIONS,
   FRAME_STYLE_OPTIONS,
+  getBookmarkColorHex,
   getScrollSpeedInfo,
   RECITER_OPTIONS,
   SCROLL_SPEED_PRESETS,
@@ -46,6 +51,7 @@ import {
   THEME_OPTIONS,
 } from '../data/quranConfig';
 import { useNumeralFormat } from '../context/NumeralContext';
+import { BookmarkMarkerIcon } from './BookmarkMarkerIcon';
 
 type SettingsSectionId = 'tools' | 'appearance' | 'reading' | 'audio';
 
@@ -59,6 +65,10 @@ interface AppearanceModalProps {
   onChangeFrameStyle: (style: FrameStyle) => void;
   frameColor: FrameColorId;
   onChangeFrameColor: (color: FrameColorId) => void;
+  bookmarkShape: BookmarkShapeId;
+  onChangeBookmarkShape: (shape: BookmarkShapeId) => void;
+  bookmarkColor: BookmarkColorId;
+  onChangeBookmarkColor: (color: BookmarkColorId) => void;
   theme: ThemeId;
   onChangeTheme: (t: ThemeId) => void;
   fontSize: number;
@@ -134,6 +144,10 @@ export const AppearanceModal: React.FC<AppearanceModalProps> = ({
   onChangeFrameStyle,
   frameColor,
   onChangeFrameColor,
+  bookmarkShape,
+  onChangeBookmarkShape,
+  bookmarkColor,
+  onChangeBookmarkColor,
   theme,
   onChangeTheme,
   fontSize,
@@ -490,6 +504,73 @@ export const AppearanceModal: React.FC<AppearanceModalProps> = ({
                 ))}
               </div>
             )}
+          </div>
+
+          {/* Bookmark (Fasilah) Default Shape & Color */}
+          <div className="space-y-2 pt-1" style={{ borderTop: '1px solid var(--border-hairline)' }}>
+            <p className="text-[11px] font-semibold flex items-center gap-1.5" style={{ color: 'var(--text-secondary)' }}>
+              <BookmarkMarkerIcon
+                shape={bookmarkShape}
+                hex={getBookmarkColorHex(bookmarkColor)}
+                size={14}
+              />
+              <span>شكل ولون العلامة المرجعية (الفاصلة):</span>
+            </p>
+            <div className="grid grid-cols-5 gap-1">
+              {BOOKMARK_SHAPE_OPTIONS.map((opt) => {
+                const active = bookmarkShape === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => onChangeBookmarkShape(opt.id)}
+                    className="tv-focusable flex flex-col items-center justify-center gap-1 py-1.5 px-1 rounded-xl text-[10px] font-semibold cursor-pointer"
+                    style={{
+                      backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                      color: active ? 'var(--accent)' : 'var(--text-primary)',
+                      border: active
+                        ? '1.5px solid var(--accent)'
+                        : '1px solid var(--border-hairline)',
+                    }}
+                  >
+                    <BookmarkMarkerIcon
+                      shape={opt.id}
+                      hex={getBookmarkColorHex(bookmarkColor)}
+                      size={16}
+                    />
+                    <span>{opt.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center justify-between gap-1.5 pt-0.5">
+              {BOOKMARK_COLOR_OPTIONS.map((c) => {
+                const active = bookmarkColor === c.id;
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => onChangeBookmarkColor(c.id)}
+                    title={c.name}
+                    aria-label={`لون الفاصلة ${c.name}`}
+                    className="tv-focusable flex-1 flex items-center justify-center py-1.5 rounded-xl cursor-pointer"
+                    style={{
+                      backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                      border: active
+                        ? `1.5px solid ${c.hex}`
+                        : '1px solid var(--border-hairline)',
+                    }}
+                  >
+                    <BookmarkMarkerIcon
+                      shape={bookmarkShape}
+                      hex={c.hex}
+                      size={16}
+                    />
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
       );

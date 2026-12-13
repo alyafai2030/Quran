@@ -16,7 +16,9 @@ import {
 } from 'lucide-react';
 import type {
   AyahItem,
+  BookmarkColorId,
   BookmarkItem,
+  BookmarkShapeId,
   FrameColorId,
   FrameStyle,
   MushafMode,
@@ -30,7 +32,10 @@ import type {
   VoiceIntentResult,
 } from './types/quran';
 import {
+  BOOKMARK_COLOR_OPTIONS,
+  BOOKMARK_SHAPE_OPTIONS,
   formatDigits,
+  getBookmarkColorHex,
   getScrollSpeedInfo,
   RECITER_OPTIONS,
   THEME_OPTIONS,
@@ -54,6 +59,7 @@ import { ScreenQuickOptions } from './components/ScreenQuickOptions';
 import { TVInstallModal } from './components/TVInstallModal';
 import { AccountModal } from './components/AccountModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { BookmarkMarkerIcon, OrnateAyahBadge } from './components/BookmarkMarkerIcon';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import {
   auth,
@@ -92,6 +98,9 @@ const STORAGE_KEYS = {
   currentPage: 'alnoor_current_page',
   stoppingPoint: 'alnoor_stopping_point',
   bookmarks: 'alnoor_bookmarks',
+  bookmarkShape: 'alnoor_bookmark_shape_v1',
+  bookmarkColor: 'alnoor_bookmark_color_v1',
+  bookmarkStylesMap: 'alnoor_bookmark_styles_v1',
   autoAdhkar: 'alnoor_auto_adhkar_v1',
 };
 
@@ -179,6 +188,21 @@ export default function App() {
   const [bookmarks, setBookmarks] = useState<BookmarkItem[]>(() =>
     readStorage(STORAGE_KEYS.bookmarks, [])
   );
+  const [bookmarkShape, setBookmarkShape] = useState<BookmarkShapeId>(() => {
+    const saved = readStorage<string>(STORAGE_KEYS.bookmarkShape, 'ribbon');
+    return BOOKMARK_SHAPE_OPTIONS.some((s) => s.id === saved)
+      ? (saved as BookmarkShapeId)
+      : 'ribbon';
+  });
+  const [bookmarkColor, setBookmarkColor] = useState<BookmarkColorId>(() => {
+    const saved = readStorage<string>(STORAGE_KEYS.bookmarkColor, 'red');
+    return BOOKMARK_COLOR_OPTIONS.some((c) => c.id === saved)
+      ? (saved as BookmarkColorId)
+      : 'red';
+  });
+  const [bookmarkStylesMap, setBookmarkStylesMap] = useState<
+    Record<string, { color: BookmarkColorId; shape: BookmarkShapeId }>
+  >(() => readStorage(STORAGE_KEYS.bookmarkStylesMap, {}));
 
   // Quran Vertical Stream State
   const [surahs, setSurahs] = useState<SurahSummary[]>([]);
@@ -362,6 +386,18 @@ export default function App() {
   useEffect(() => {
     writeStorage(STORAGE_KEYS.bookmarks, bookmarks);
   }, [bookmarks]);
+
+  useEffect(() => {
+    writeStorage(STORAGE_KEYS.bookmarkShape, bookmarkShape);
+  }, [bookmarkShape]);
+
+  useEffect(() => {
+    writeStorage(STORAGE_KEYS.bookmarkColor, bookmarkColor);
+  }, [bookmarkColor]);
+
+  useEffect(() => {
+    writeStorage(STORAGE_KEYS.bookmarkStylesMap, bookmarkStylesMap);
+  }, [bookmarkStylesMap]);
 
   useEffect(() => {
     writeStorage(STORAGE_KEYS.autoAdhkar, autoAdhkarEnabled);
@@ -762,15 +798,36 @@ export default function App() {
     return surahs.find((s) => s.number === activeSurahNum) || null;
   }, [loadedPages, currentPage, selectedAyah, surahs]);
 
+  const enrichedBookmarks = useMemo(
+    () =>
+      bookmarks.map((b) => {
+        const storedStyle = bookmarkStylesMap[String(b.globalAyahNumber)];
+        return {
+          ...b,
+          color: b.color || storedStyle?.color || bookmarkColor,
+          shape: b.shape || storedStyle?.shape || bookmarkShape,
+        };
+      }),
+    [bookmarks, bookmarkStylesMap, bookmarkColor, bookmarkShape]
+  );
+
+  const bookmarkedByAyah = useMemo(() => {
+    const map = new Map<number, BookmarkItem>();
+    for (const b of enrichedBookmarks) {
+      map.set(b.globalAyahNumber, b);
+    }
+    return map;
+  }, [enrichedBookmarks]);
+
   const bookmarkedNumbers = useMemo(
-    () => new Set(bookmarks.map((b) => b.globalAyahNumber)),
-    [bookmarks]
+    () => new Set(enrichedBookmarks.map((b) => b.globalAyahNumber)),
+    [enrichedBookmarks]
   );
 
   const latestBookmark = useMemo(() => {
-    if (bookmarks.length === 0) return null;
-    return [...bookmarks].sort((a, b) => b.updatedAt - a.updatedAt)[0];
-  }, [bookmarks]);
+    if (enrichedBookmarks.length === 0) return null;
+    return [...enrichedBookmarks].sort((a, b) => b.updatedAt - a.updatedAt)[0];
+  }, [enrichedBookmarks]);
 
   const saveStoppingPoint = useCallback(
     (ayah: AyahItem, silent = false) => {
@@ -1065,12 +1122,12 @@ export default function App() {
     navigateToPage(Math.max(1, currentPage - spreadMode));
   }, [currentPage, spreadMode, navigateToPage]);
 
-  // Open the small compact menu (Image 2) near click coordinates
+  // Open the compact Fasilah / quick actions sheet near click coordinates
   const openCompactMenuAt = useCallback(
     (ayah: AyahItem, clientX: number, clientY: number) => {
       setSelectedAyah(ayah);
-      const menuWidth = 276;
-      const menuHeight = 476;
+      const menuWidth = 316;
+      const menuHeight = 440;
       const x = clientX > 0 ? clientX : window.innerWidth / 2;
       const y = clientY > 0 ? clientY : window.innerHeight / 2;
 
@@ -1167,36 +1224,187 @@ export default function App() {
     [visibleAyahs, selectedAyah]
   );
 
+  const handleSetColoredBookmark = useCallback(
+    (
+      ayah: AyahItem,
+      colorId: BookmarkColorId = bookmarkColor,
+      shapeId: BookmarkShapeId = bookmarkShape,
+      toggleIfSameColor = true
+    ) => {
+      const existing = bookmarkedByAyah.get(ayah.number);
+      if (existing && toggleIfSameColor && existing.color === colorId && existing.shape === shapeId) {
+        setBookmarks((prev) => prev.filter((b) => b.globalAyahNumber !== ayah.number));
+        setBookmarkStylesMap((prev) => {
+          const next = { ...prev };
+          delete next[String(ayah.number)];
+          return next;
+        });
+        if (authUser && accountProvisionedUid === authUser.uid) {
+          void deleteBookmarkFromCloud(authUser.uid, existing.id).catch(() => {});
+        }
+        showToast('تمت إزالة الفاصلة المرجعية');
+        return;
+      }
+
+      // Only one bookmark is allowed per color: find any previous bookmark(s) with the same color
+      const previousSameColor = enrichedBookmarks.filter(
+        (b) => b.globalAyahNumber !== ayah.number && b.color === colorId
+      );
+      const removedAyahNumbers = new Set(previousSameColor.map((b) => b.globalAyahNumber));
+      const removedBookmarkIds = new Set(previousSameColor.map((b) => b.id));
+
+      const item: BookmarkItem = {
+        id: existing?.id || `ayah_${ayah.number}`,
+        surahNumber: ayah.surah.number,
+        surahName: ayah.surah.name,
+        ayahNumberInSurah: ayah.numberInSurah,
+        globalAyahNumber: ayah.number,
+        page: ayah.page,
+        versePreview: ayah.text,
+        updatedAt: Date.now(),
+        device: deviceKind,
+        color: colorId,
+        shape: shapeId,
+      };
+
+      setBookmarkStylesMap((prev) => {
+        const next = { ...prev };
+        removedAyahNumbers.forEach((num) => {
+          delete next[String(num)];
+        });
+        next[String(ayah.number)] = { color: colorId, shape: shapeId };
+        return next;
+      });
+
+      setBookmarks((prev) => {
+        const filtered = prev.filter(
+          (b) =>
+            b.globalAyahNumber !== ayah.number &&
+            !removedAyahNumbers.has(b.globalAyahNumber) &&
+            !removedBookmarkIds.has(b.id)
+        );
+        return [item, ...filtered];
+      });
+
+      if (authUser && accountProvisionedUid === authUser.uid) {
+        previousSameColor.forEach((prevItem) => {
+          void deleteBookmarkFromCloud(authUser.uid, prevItem.id).catch(() => {});
+        });
+        void saveBookmarkToCloud(authUser.uid, item).catch(() => {});
+      }
+
+      const colorLabel = BOOKMARK_COLOR_OPTIONS.find((c) => c.id === colorId)?.name || '';
+      if (previousSameColor.length > 0) {
+        showToast(
+          `تم نقل فاصلة (${colorLabel}) إلى ${ayah.surah.name} · الآية ${formatNum(
+            ayah.numberInSurah
+          )}`
+        );
+      } else {
+        showToast(
+          existing
+            ? `تم تحديث الفاصلة للآية ${formatNum(ayah.numberInSurah)}`
+            : `تمت إضافة الفاصلة للآية ${formatNum(ayah.numberInSurah)}`
+        );
+      }
+    },
+    [
+      bookmarkColor,
+      bookmarkShape,
+      bookmarkedByAyah,
+      enrichedBookmarks,
+      authUser,
+      accountProvisionedUid,
+      deviceKind,
+      showToast,
+      formatNum,
+    ]
+  );
+
+  const handleReplaceBookmark = useCallback(
+    (oldBookmark: BookmarkItem, newAyah: AyahItem) => {
+      const nextColor = oldBookmark.color || bookmarkColor;
+      const nextShape = oldBookmark.shape || bookmarkShape;
+
+      const sameColorOthers = enrichedBookmarks.filter(
+        (b) =>
+          b.id !== oldBookmark.id &&
+          b.globalAyahNumber !== oldBookmark.globalAyahNumber &&
+          b.globalAyahNumber !== newAyah.number &&
+          b.color === nextColor
+      );
+      const removedAyahNumbers = new Set(sameColorOthers.map((b) => b.globalAyahNumber));
+      const removedBookmarkIds = new Set(sameColorOthers.map((b) => b.id));
+
+      const replacement: BookmarkItem = {
+        id: `ayah_${newAyah.number}`,
+        surahNumber: newAyah.surah.number,
+        surahName: newAyah.surah.name,
+        ayahNumberInSurah: newAyah.numberInSurah,
+        globalAyahNumber: newAyah.number,
+        page: newAyah.page,
+        versePreview: newAyah.text,
+        updatedAt: Date.now(),
+        device: deviceKind,
+        color: nextColor,
+        shape: nextShape,
+      };
+
+      setBookmarkStylesMap((prev) => {
+        const next = { ...prev };
+        delete next[String(oldBookmark.globalAyahNumber)];
+        removedAyahNumbers.forEach((num) => {
+          delete next[String(num)];
+        });
+        next[String(newAyah.number)] = { color: nextColor, shape: nextShape };
+        return next;
+      });
+
+      setBookmarks((prev) => [
+        replacement,
+        ...prev.filter(
+          (b) =>
+            b.id !== oldBookmark.id &&
+            b.globalAyahNumber !== oldBookmark.globalAyahNumber &&
+            b.globalAyahNumber !== newAyah.number &&
+            !removedAyahNumbers.has(b.globalAyahNumber) &&
+            !removedBookmarkIds.has(b.id)
+        ),
+      ]);
+
+      if (authUser && accountProvisionedUid === authUser.uid) {
+        if (oldBookmark.globalAyahNumber !== newAyah.number) {
+          void deleteBookmarkFromCloud(authUser.uid, oldBookmark.id).catch(() => {});
+        }
+        sameColorOthers.forEach((other) => {
+          void deleteBookmarkFromCloud(authUser.uid, other.id).catch(() => {});
+        });
+        void saveBookmarkToCloud(authUser.uid, replacement).catch(() => {});
+      }
+
+      showToast(
+        `تم نقل الفاصلة إلى ${newAyah.surah.name} · الآية ${formatNum(
+          newAyah.numberInSurah
+        )}`
+      );
+    },
+    [
+      bookmarkColor,
+      bookmarkShape,
+      enrichedBookmarks,
+      deviceKind,
+      authUser,
+      accountProvisionedUid,
+      showToast,
+      formatNum,
+    ]
+  );
+
   const handleToggleBookmark = useCallback(
     (ayah: AyahItem) => {
-      setBookmarks((prev) => {
-        const existingMatch = prev.find((b) => b.globalAyahNumber === ayah.number);
-        if (existingMatch) {
-          showToast('تمت إزالة العلامة المرجعية');
-          if (authUser && accountProvisionedUid === authUser.uid) {
-            void deleteBookmarkFromCloud(authUser.uid, existingMatch.id).catch(() => {});
-          }
-          return prev.filter((b) => b.globalAyahNumber !== ayah.number);
-        }
-        const item: BookmarkItem = {
-          id: `ayah_${ayah.number}`,
-          surahNumber: ayah.surah.number,
-          surahName: ayah.surah.name,
-          ayahNumberInSurah: ayah.numberInSurah,
-          globalAyahNumber: ayah.number,
-          page: ayah.page,
-          versePreview: ayah.text,
-          updatedAt: Date.now(),
-          device: deviceKind,
-        };
-        showToast('تمت إضافة الآية إلى العلامات المرجعية');
-        if (authUser && accountProvisionedUid === authUser.uid) {
-          void saveBookmarkToCloud(authUser.uid, item).catch(() => {});
-        }
-        return [item, ...prev];
-      });
+      handleSetColoredBookmark(ayah, bookmarkColor, bookmarkShape, true);
     },
-    [showToast, authUser, accountProvisionedUid, deviceKind]
+    [handleSetColoredBookmark, bookmarkColor, bookmarkShape]
   );
 
   const handleResumeStoppingPoint = useCallback(() => {
@@ -2187,24 +2395,6 @@ export default function App() {
   return (
     <NumeralProvider numeralStyle={numeralStyle}>
       <div className="min-h-screen flex flex-col select-none md:select-text" onClick={handleScreenAreaClick}>
-        {/* Floating Auto-Scroll Banner (fixed so stopping never shifts page scroll position) */}
-        {autoScroll && (
-          <div
-            data-autoscroll-control="true"
-            className="fixed top-3 left-1/2 -translate-x-1/2 z-40 max-w-[92vw] rounded-xl px-4 py-2 shadow-lg flex flex-wrap items-center justify-center gap-3 text-xs md:text-sm pointer-events-none"
-            style={{
-              backgroundColor: 'var(--bg-surface)',
-              color: 'var(--text-primary)',
-              border: '1.5px solid var(--accent)',
-            }}
-          >
-            <span>التمرير التلقائي — اضغط على أي جزء من الشاشة للتوقف</span>
-            <span className="font-semibold tabular-nums" style={{ color: 'var(--accent)' }}>
-              السرعة {formatNum(speedInfo.clamped)}/{formatNum(10)} ({speedInfo.label})
-            </span>
-          </div>
-        )}
-
         {/* Subtle Corner Account / Cloud Sync Trigger (Always accessible on Phone & TV) */}
         {!autoScroll && (
           <button
@@ -2353,6 +2543,9 @@ export default function App() {
                 playingAyahNumber={isAudioPlaying ? playingAyah?.number ?? null : null}
                 stoppingPoint={stoppingPoint}
                 bookmarkedNumbers={bookmarkedNumbers}
+                bookmarkedByAyah={bookmarkedByAyah}
+                defaultBookmarkShape={bookmarkShape}
+                defaultBookmarkColor={bookmarkColor}
                 onOpenAyahMenu={openCompactMenuAt}
                 onPlayFromAyah={playAyah}
                 onRetry={loadInitialStream}
@@ -2384,6 +2577,9 @@ export default function App() {
                       playingAyahNumber={isAudioPlaying ? playingAyah?.number ?? null : null}
                       stoppingPoint={stoppingPoint}
                       bookmarkedNumbers={bookmarkedNumbers}
+                      bookmarkedByAyah={bookmarkedByAyah}
+                      defaultBookmarkShape={bookmarkShape}
+                      defaultBookmarkColor={bookmarkColor}
                       onOpenAyahMenu={openCompactMenuAt}
                       onPlayFromAyah={playAyah}
                       onRetry={loadInitialStream}
@@ -2474,237 +2670,377 @@ export default function App() {
           onClose={() => setScreenOptionsOpen(false)}
         />
 
-        {/* Small Compact Popover Window (Image 2) — Appears when tapping anywhere on screen */}
-        {ayahSaveMenu && (
-          <div
-            data-ayah-save-menu="true"
-            role="dialog"
-            aria-label="خيارات الآية السريعة"
-            className="fixed z-50 w-[276px] max-h-[calc(100vh-24px)] overflow-y-auto rounded-2xl p-3 shadow-2xl"
-            style={{
-              top: `${ayahSaveMenu.top}px`,
-              left: `${ayahSaveMenu.left}px`,
-              backgroundColor: 'var(--bg-surface)',
-              border: '1px solid var(--accent)',
-              color: 'var(--text-primary)',
-            }}
-          >
+        {/* Ayah Fasilah & Quick Actions Sheet (Image 2 style) */}
+        {ayahSaveMenu && (() => {
+          const currentMenuBookmark = bookmarkedByAyah.get(ayahSaveMenu.ayah.number);
+          const replaceableBookmarks = enrichedBookmarks
+            .filter((b) => b.globalAyahNumber !== ayahSaveMenu.ayah.number)
+            .slice(0, 6);
+          const activeMarkerColor = currentMenuBookmark?.color || bookmarkColor;
+          const activeMarkerShape = currentMenuBookmark?.shape || bookmarkShape;
+
+          return (
             <div
-              className="flex items-center justify-between gap-2 pb-2 mb-2 text-xs"
-              style={{ borderBottom: '1px solid var(--border-hairline)' }}
+              data-ayah-save-menu="true"
+              role="dialog"
+              aria-label="خيارات الآية والفواصل"
+              dir="rtl"
+              className="fixed z-50 w-[min(324px,calc(100vw-24px))] max-h-[calc(100vh-24px)] overflow-y-auto rounded-3xl p-3.5 shadow-2xl space-y-3"
+              style={{
+                top: `${ayahSaveMenu.top}px`,
+                left: `${ayahSaveMenu.left}px`,
+                backgroundColor: 'var(--bg-surface)',
+                border: '1px solid var(--accent)',
+                color: 'var(--text-primary)',
+              }}
             >
-              <span className="font-bold truncate" style={{ color: 'var(--accent)' }}>
-                {ayahSaveMenu.ayah.surah.name} · الآية{' '}
-                {formatNum(ayahSaveMenu.ayah.numberInSurah)}
-              </span>
-              <button
-                type="button"
-                onClick={() => setAyahSaveMenu(null)}
-                aria-label="إغلاق"
-                className="p-1 rounded cursor-pointer shrink-0"
-                style={{ color: 'var(--text-secondary)' }}
+              {/* Top Bar: Tafsir | Surah Name | Audio & Close */}
+              <div
+                className="flex items-center justify-between gap-2 pb-2.5"
+                style={{ borderBottom: '1px solid var(--border-hairline)' }}
               >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedAyah(ayahSaveMenu.ayah);
+                    setTafsirOpen(true);
+                    setAyahSaveMenu(null);
+                  }}
+                  className="tv-focusable inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer shrink-0"
+                  style={{
+                    backgroundColor: 'var(--bg-elevated)',
+                    color: 'var(--text-primary)',
+                    border: '1px solid var(--border-hairline)',
+                  }}
+                >
+                  <BookOpen className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                  <span>تفسير</span>
+                </button>
 
-            <div className="space-y-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setAyahSaveMenu(null);
-                  setAccountOpen(true);
-                }}
-                className="tv-focusable w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer text-right"
-                style={{
-                  backgroundColor: authUser ? 'var(--accent-soft)' : 'var(--bg-elevated)',
-                  color: authUser ? 'var(--accent)' : 'var(--text-primary)',
-                  border: authUser
-                    ? '1px solid var(--accent)'
-                    : '1px solid var(--border-hairline)',
-                }}
-              >
-                <span className="flex items-center gap-2.5 min-w-0">
-                  <Cloud className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)' }} />
-                  <span className="truncate">
-                    {authUser ? 'حسابي · المزامنة السحابية' : 'حساب المشترك (تسجيل الدخول)'}
-                  </span>
+                <span
+                  className="font-quran text-base font-bold truncate text-center"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  {ayahSaveMenu.ayah.surah.name}
                 </span>
-                <span className="text-[10px] shrink-0">
-                  {authUser ? (syncStatus === 'error' ? 'إعادة' : 'متصل') : 'دخول'}
-                </span>
-              </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  handleToggleBookmark(ayahSaveMenu.ayah);
-                  setAyahSaveMenu(null);
-                }}
-                className="tv-focusable w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium cursor-pointer text-right"
-                style={{
-                  backgroundColor: 'var(--bg-elevated)',
-                  color: 'var(--text-primary)',
-                  border: '1px solid var(--border-hairline)',
-                }}
-              >
-                <Bookmark className="w-4 h-4 shrink-0" />
-                <span>
-                  {bookmarkedNumbers.has(ayahSaveMenu.ayah.number)
-                    ? 'إزالة من العلامات'
-                    : 'إضافة للعلامات المرجعية'}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setAyahSaveMenu(null);
-                  setBookmarksOpen(true);
-                }}
-                className="tv-focusable w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-medium cursor-pointer text-right"
-                style={{
-                  backgroundColor: latestBookmark ? 'var(--accent-soft)' : 'var(--bg-elevated)',
-                  color: 'var(--text-primary)',
-                  border: latestBookmark
-                    ? '1px solid var(--accent)'
-                    : '1px solid var(--border-hairline)',
-                }}
-              >
-                <span className="flex items-center gap-2.5 min-w-0">
-                  <BookMarked className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)' }} />
-                  <span className="truncate">العلامات المرجعية</span>
-                </span>
-                {latestBookmark && (
-                  <span
-                    className="text-[10px] font-semibold shrink-0 tabular-nums truncate max-w-[110px]"
-                    style={{ color: 'var(--accent)' }}
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (isAudioPlaying) {
+                        pauseAudio();
+                      } else {
+                        playAyah(ayahSaveMenu.ayah);
+                      }
+                    }}
+                    title={isAudioPlaying ? 'إيقاف التشغيل' : 'الاستماع للآية'}
+                    aria-label={isAudioPlaying ? 'إيقاف التشغيل' : 'الاستماع للآية'}
+                    className="tv-focusable p-1.5 rounded-xl cursor-pointer"
+                    style={{
+                      backgroundColor: isAudioPlaying ? '#dc2626' : 'var(--bg-elevated)',
+                      color: isAudioPlaying ? '#ffffff' : 'var(--text-primary)',
+                      border: isAudioPlaying
+                        ? '1px solid #dc2626'
+                        : '1px solid var(--border-hairline)',
+                    }}
                   >
-                    {latestBookmark.surahName} · ص {formatNum(latestBookmark.page)}
+                    {isAudioPlaying ? (
+                      <Square className="w-3.5 h-3.5 fill-current" />
+                    ) : (
+                      <Play className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setAyahSaveMenu(null)}
+                    aria-label="إغلاق"
+                    className="p-1.5 rounded-xl cursor-pointer"
+                    style={{
+                      backgroundColor: 'var(--bg-elevated)',
+                      color: 'var(--text-secondary)',
+                      border: '1px solid var(--border-hairline)',
+                    }}
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Add Fasilah Section (Image 2 Layout) */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                    {currentMenuBookmark ? 'الفاصلة على الآية' : 'أضف فاصلة للآية'}
                   </span>
-                )}
-              </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleSetColoredBookmark(
+                        ayahSaveMenu.ayah,
+                        activeMarkerColor,
+                        activeMarkerShape,
+                        true
+                      );
+                    }}
+                    className="tv-focusable inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-semibold cursor-pointer"
+                    style={{
+                      backgroundColor: currentMenuBookmark
+                        ? `${getBookmarkColorHex(activeMarkerColor)}20`
+                        : 'var(--accent-soft)',
+                      color: currentMenuBookmark
+                        ? getBookmarkColorHex(activeMarkerColor)
+                        : 'var(--accent)',
+                    }}
+                  >
+                    <BookmarkMarkerIcon
+                      shape={activeMarkerShape}
+                      hex={getBookmarkColorHex(activeMarkerColor)}
+                      size={11}
+                    />
+                    <span>
+                      {currentMenuBookmark ? 'إزالة الفاصلة' : 'تطبيق العلامة المحددة'}
+                    </span>
+                  </button>
+                </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedAyah(ayahSaveMenu.ayah);
-                  setTafsirOpen(true);
-                  setAyahSaveMenu(null);
-                }}
-                className="tv-focusable w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium cursor-pointer text-right"
-                style={{
-                  backgroundColor: 'var(--bg-elevated)',
-                  color: 'var(--text-primary)',
-                  border: '1px solid var(--border-hairline)',
-                }}
-              >
-                <BookOpen className="w-4 h-4 shrink-0" />
-                <span>قراءة التفسير</span>
-              </button>
+                <div
+                  className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-2xl"
+                  style={{
+                    backgroundColor: 'var(--bg-elevated)',
+                    border: '1px solid var(--border-hairline)',
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleSetColoredBookmark(
+                        ayahSaveMenu.ayah,
+                        bookmarkColor,
+                        bookmarkShape,
+                        true
+                      );
+                    }}
+                    title="إضافة أو إزالة العلامة المحددة مسبقاً"
+                    className="tv-focusable shrink-0 cursor-pointer rounded-full p-0.5"
+                    style={{ color: 'var(--text-primary)' }}
+                  >
+                    <OrnateAyahBadge label={formatNum(ayahSaveMenu.ayah.numberInSurah)} size={34} />
+                  </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setAyahSaveMenu(null);
-                  setAutoScroll(true);
-                }}
-                className="tv-focusable w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium cursor-pointer text-right"
-                style={{
-                  backgroundColor: 'var(--bg-elevated)',
-                  color: 'var(--text-primary)',
-                  border: '1px solid var(--border-hairline)',
-                }}
-              >
-                <ChevronsDown className="w-4 h-4 shrink-0" />
-                <span>بدء التمرير التلقائي</span>
-              </button>
+                  <div className="flex items-center justify-between flex-1 gap-1 pr-1">
+                    {BOOKMARK_COLOR_OPTIONS.map((c) => {
+                      const isAppliedOnAyah = currentMenuBookmark?.color === c.id;
+                      const isPresetDefault = !currentMenuBookmark && bookmarkColor === c.id;
+                      const existingForColor = enrichedBookmarks.find(
+                        (b) => b.globalAyahNumber !== ayahSaveMenu.ayah.number && b.color === c.id
+                      );
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => {
+                            handleSetColoredBookmark(
+                              ayahSaveMenu.ayah,
+                              c.id,
+                              bookmarkShape,
+                              true
+                            );
+                          }}
+                          title={
+                            existingForColor
+                              ? `فاصلة ${c.name} (محفوظة في ${existingForColor.surahName} - سيتم نقلها هنا)`
+                              : `فاصلة ${c.name}`
+                          }
+                          aria-label={`فاصلة ${c.name}`}
+                          className="tv-focusable relative flex items-center justify-center p-1.5 rounded-xl cursor-pointer transition-transform hover:scale-110"
+                          style={{
+                            backgroundColor:
+                              isAppliedOnAyah || isPresetDefault ? `${c.hex}22` : 'transparent',
+                            outline: isAppliedOnAyah
+                              ? `2px solid ${c.hex}`
+                              : isPresetDefault
+                              ? `1.5px dashed ${c.hex}`
+                              : 'none',
+                          }}
+                        >
+                          <BookmarkMarkerIcon shape={bookmarkShape} hex={c.hex} size={20} />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  if (isAudioPlaying) {
-                    pauseAudio();
-                  } else {
-                    playAyah(ayahSaveMenu.ayah);
-                  }
-                }}
-                className="tv-focusable w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer text-right"
-                style={{
-                  backgroundColor: isAudioPlaying ? '#dc2626' : 'var(--bg-elevated)',
-                  color: isAudioPlaying ? '#ffffff' : 'var(--text-primary)',
-                  border: isAudioPlaying
-                    ? '1px solid #dc2626'
-                    : '1px solid var(--border-hairline)',
-                }}
-              >
-                {isAudioPlaying ? (
-                  <>
-                    <Square className="w-4 h-4 shrink-0 fill-current" />
-                    <span>إيقاف التشغيل</span>
-                  </>
-                ) : (
-                  <>
-                    <Play className="w-4 h-4 shrink-0" />
-                    <span>الاستماع للآية</span>
-                  </>
-                )}
-              </button>
+              {/* Replace Fasilah Section (Image 2 Layout) */}
+              {replaceableBookmarks.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
+                    استبدل الفاصلة
+                  </p>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {replaceableBookmarks.map((b) => {
+                      const bHex = getBookmarkColorHex(b.color || bookmarkColor);
+                      return (
+                        <button
+                          key={b.id}
+                          type="button"
+                          onClick={() => {
+                            handleReplaceBookmark(b, ayahSaveMenu.ayah);
+                            setAyahSaveMenu(null);
+                          }}
+                          className="tv-focusable relative rounded-2xl px-3 py-2.5 text-right cursor-pointer transition-colors"
+                          style={{
+                            backgroundColor: 'var(--bg-elevated)',
+                            border: '1px solid var(--border-hairline)',
+                          }}
+                        >
+                          <span className="absolute top-1.5 left-2 pointer-events-none">
+                            <BookmarkMarkerIcon
+                              shape={b.shape || bookmarkShape}
+                              hex={bHex}
+                              size={15}
+                            />
+                          </span>
+                          <p className="text-xs font-bold truncate pl-4">{b.surahName}</p>
+                          <p className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                            صفحة {formatNum(b.page)}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
-              <button
-                type="button"
-                onClick={() => {
-                  setAyahSaveMenu(null);
-                  setSearchInitialQuery('');
-                  setSearchOpen(true);
-                }}
-                className="tv-focusable w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium cursor-pointer text-right"
-                style={{
-                  backgroundColor: 'var(--bg-elevated)',
-                  color: 'var(--text-primary)',
-                  border: '1px solid var(--border-hairline)',
-                }}
+              {/* Compact Quick Tools Row */}
+              <div
+                className="grid grid-cols-2 gap-1.5 pt-2"
+                style={{ borderTop: '1px solid var(--border-hairline)' }}
               >
-                <Search className="w-4 h-4 shrink-0" />
-                <span>البحث</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAyahSaveMenu(null);
+                    setBookmarksOpen(true);
+                  }}
+                  className="tv-focusable flex items-center justify-between gap-1.5 px-2.5 py-2 rounded-xl text-[11px] font-semibold cursor-pointer"
+                  style={{
+                    backgroundColor: latestBookmark ? 'var(--accent-soft)' : 'var(--bg-elevated)',
+                    color: 'var(--text-primary)',
+                    border: latestBookmark
+                      ? '1px solid var(--accent)'
+                      : '1px solid var(--border-hairline)',
+                  }}
+                >
+                  <span className="flex items-center gap-1.5 min-w-0">
+                    <BookMarked className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
+                    <span className="truncate">العلامات</span>
+                  </span>
+                  {enrichedBookmarks.length > 0 && (
+                    <span className="text-[10px] font-bold" style={{ color: 'var(--accent)' }}>
+                      {formatNum(enrichedBookmarks.length)}
+                    </span>
+                  )}
+                </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setAyahSaveMenu(null);
-                  setAdhkarOpen(true);
-                }}
-                className="tv-focusable w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium cursor-pointer text-right"
-                style={{
-                  backgroundColor: 'var(--bg-elevated)',
-                  color: 'var(--text-primary)',
-                  border: '1px solid var(--border-hairline)',
-                }}
-              >
-                <BookHeart className="w-4 h-4 shrink-0" />
-                <span>الأذكار</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAyahSaveMenu(null);
+                    setAccountOpen(true);
+                  }}
+                  className="tv-focusable flex items-center justify-between gap-1.5 px-2.5 py-2 rounded-xl text-[11px] font-semibold cursor-pointer"
+                  style={{
+                    backgroundColor: authUser ? 'var(--accent-soft)' : 'var(--bg-elevated)',
+                    color: authUser ? 'var(--accent)' : 'var(--text-primary)',
+                    border: authUser
+                      ? '1px solid var(--accent)'
+                      : '1px solid var(--border-hairline)',
+                  }}
+                >
+                  <span className="flex items-center gap-1.5 min-w-0">
+                    <Cloud className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
+                    <span className="truncate">{authUser ? 'حسابي' : 'الحساب'}</span>
+                  </span>
+                  <span className="text-[10px] shrink-0">
+                    {authUser ? (syncStatus === 'error' ? 'إعادة' : 'متصل') : 'دخول'}
+                  </span>
+                </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setAyahSaveMenu(null);
-                  setAppearanceOpen(true);
-                }}
-                className="tv-focusable w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium cursor-pointer text-right"
-                style={{
-                  backgroundColor: 'var(--bg-elevated)',
-                  color: 'var(--text-primary)',
-                  border: '1px solid var(--border-hairline)',
-                }}
-              >
-                <Settings className="w-4 h-4 shrink-0" />
-                <span>الإعدادات</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAyahSaveMenu(null);
+                    setAutoScroll(true);
+                  }}
+                  className="tv-focusable flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-[11px] font-medium cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--bg-elevated)',
+                    color: 'var(--text-primary)',
+                    border: '1px solid var(--border-hairline)',
+                  }}
+                >
+                  <ChevronsDown className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">التمرير التلقائي</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAyahSaveMenu(null);
+                    setSearchInitialQuery('');
+                    setSearchOpen(true);
+                  }}
+                  className="tv-focusable flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-[11px] font-medium cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--bg-elevated)',
+                    color: 'var(--text-primary)',
+                    border: '1px solid var(--border-hairline)',
+                  }}
+                >
+                  <Search className="w-3.5 h-3.5 shrink-0" />
+                  <span>البحث</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAyahSaveMenu(null);
+                    setAdhkarOpen(true);
+                  }}
+                  className="tv-focusable flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-[11px] font-medium cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--bg-elevated)',
+                    color: 'var(--text-primary)',
+                    border: '1px solid var(--border-hairline)',
+                  }}
+                >
+                  <BookHeart className="w-3.5 h-3.5 shrink-0" />
+                  <span>الأذكار</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAyahSaveMenu(null);
+                    setAppearanceOpen(true);
+                  }}
+                  className="tv-focusable flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-[11px] font-medium cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--bg-elevated)',
+                    color: 'var(--text-primary)',
+                    border: '1px solid var(--border-hairline)',
+                  }}
+                >
+                  <Settings className="w-3.5 h-3.5 shrink-0" />
+                  <span>الإعدادات</span>
+                </button>
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* Auto-Adhkar Floating Reminder */}
         {floatingDhikr && (
@@ -2770,6 +3106,10 @@ export default function App() {
           onChangeFrameStyle={setFrameStyle}
           frameColor={frameColor}
           onChangeFrameColor={setFrameColor}
+          bookmarkShape={bookmarkShape}
+          onChangeBookmarkShape={setBookmarkShape}
+          bookmarkColor={bookmarkColor}
+          onChangeBookmarkColor={setBookmarkColor}
           theme={theme}
           onChangeTheme={setTheme}
           fontSize={fontSize}
@@ -2825,10 +3165,20 @@ export default function App() {
 
         <BookmarksModal
           open={bookmarksOpen}
-          bookmarks={bookmarks}
+          bookmarks={enrichedBookmarks}
+          defaultBookmarkShape={bookmarkShape}
+          defaultBookmarkColor={bookmarkColor}
           onJumpToBookmark={(b) => handleJumpToAyah(b.page, b.globalAyahNumber, false)}
           onRemoveBookmark={(id) => {
+            const removed = bookmarks.find((item) => item.id === id);
             setBookmarks((prev) => prev.filter((item) => item.id !== id));
+            if (removed) {
+              setBookmarkStylesMap((prev) => {
+                const next = { ...prev };
+                delete next[String(removed.globalAyahNumber)];
+                return next;
+              });
+            }
             if (authUser && accountProvisionedUid === authUser.uid) {
               void deleteBookmarkFromCloud(authUser.uid, id).catch(() => {});
             }

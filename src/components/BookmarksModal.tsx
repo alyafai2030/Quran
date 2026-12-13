@@ -1,11 +1,19 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Bookmark, Check, Trash2, X } from 'lucide-react';
-import type { BookmarkItem } from '../types/quran';
+import type {
+  BookmarkColorId,
+  BookmarkItem,
+  BookmarkShapeId,
+} from '../types/quran';
+import { getBookmarkColorHex } from '../data/quranConfig';
 import { useNumeralFormat } from '../context/NumeralContext';
+import { BookmarkMarkerIcon } from './BookmarkMarkerIcon';
 
 interface BookmarksModalProps {
   open: boolean;
   bookmarks: BookmarkItem[];
+  defaultBookmarkShape: BookmarkShapeId;
+  defaultBookmarkColor: BookmarkColorId;
   onJumpToBookmark: (b: BookmarkItem) => void;
   onRemoveBookmark: (id: string) => void;
   onClose: () => void;
@@ -14,6 +22,8 @@ interface BookmarksModalProps {
 export const BookmarksModal: React.FC<BookmarksModalProps> = ({
   open,
   bookmarks,
+  defaultBookmarkShape,
+  defaultBookmarkColor,
   onJumpToBookmark,
   onRemoveBookmark,
   onClose,
@@ -60,7 +70,7 @@ export const BookmarksModal: React.FC<BookmarksModalProps> = ({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="العلامات المرجعية"
+      aria-label="الفواصل والعلامات المرجعية"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-sm p-4"
       onClick={onClose}
     >
@@ -91,10 +101,10 @@ export const BookmarksModal: React.FC<BookmarksModalProps> = ({
             </div>
             <div>
               <h2 className="text-xl font-bold">
-                العلامات المرجعية ({formatNum(sortedBookmarks.length)})
+                الفواصل والعلامات المرجعية ({formatNum(sortedBookmarks.length)})
               </h2>
               <p className="text-xs mt-1" style={{ color: 'var(--text-secondary)' }}>
-                يتم تحديد آخر علامة مرجعية مضافة تلقائياً للانتقال إليها بسرعة
+                يتم تحديد آخر فاصلة مضافة تلقائياً للانتقال إليها بسرعة
               </p>
             </div>
           </div>
@@ -118,43 +128,52 @@ export const BookmarksModal: React.FC<BookmarksModalProps> = ({
         <div className="flex-1 overflow-y-auto">
           {sortedBookmarks.length === 0 ? (
             <p className="text-sm py-10 text-center" style={{ color: 'var(--text-secondary)' }}>
-              لا توجد علامات مرجعية محفوظة بعد. اضغط على أي آية واختر «إضافة للعلامات المرجعية».
+              لا توجد فواصل أو علامات مرجعية محفوظة بعد. اضغط على أي آية لإضافة فاصلة بلونك المفضل.
             </p>
           ) : (
             <div className="space-y-3">
               {sortedBookmarks.map((b, idx) => {
                 const isLatest = idx === 0;
                 const isSelected = selectedId ? selectedId === b.id : isLatest;
+                const markerColorHex = getBookmarkColorHex(b.color || defaultBookmarkColor);
+                const markerShape = b.shape || defaultBookmarkShape;
 
                 return (
                   <div
                     key={b.id}
                     onClick={() => setSelectedId(b.id)}
-                    className="rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors cursor-pointer"
+                    className="relative rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors cursor-pointer"
                     style={{
                       backgroundColor: isSelected
                         ? 'var(--accent-soft)'
                         : 'var(--bg-elevated)',
                       border: isSelected
-                        ? '2px solid var(--accent)'
+                        ? `2px solid ${markerColorHex}`
                         : '1px solid var(--border-hairline)',
                     }}
                   >
                     <div className="text-right flex-1 min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center justify-center shrink-0">
+                          <BookmarkMarkerIcon
+                            shape={markerShape}
+                            hex={markerColorHex}
+                            size={18}
+                          />
+                        </span>
                         {isSelected && (
                           <span
                             className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold"
                             style={{
-                              backgroundColor: 'var(--accent)',
-                              color: 'var(--accent-fg)',
+                              backgroundColor: markerColorHex,
+                              color: '#ffffff',
                             }}
                           >
                             <Check className="w-3 h-3" />
                             <span>{isLatest ? 'آخر علامة (مختارة)' : 'مختارة'}</span>
                           </span>
                         )}
-                        <p className="text-xs font-bold" style={{ color: 'var(--accent)' }}>
+                        <p className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
                           {b.surahName} · الآية {formatNum(b.ayahNumberInSurah)} · صفحة{' '}
                           {formatNum(b.page)}
                         </p>

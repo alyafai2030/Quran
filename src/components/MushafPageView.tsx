@@ -1,13 +1,20 @@
 import React, { useMemo } from 'react';
 import type {
   AyahItem,
+  BookmarkColorId,
+  BookmarkItem,
+  BookmarkShapeId,
   FrameColorId,
   FrameStyle,
   MushafMode,
   MushafPageData,
   StoppingPoint,
 } from '../types/quran';
-import { FRAME_COLOR_OPTIONS, splitBismillah } from '../data/quranConfig';
+import {
+  FRAME_COLOR_OPTIONS,
+  getBookmarkColorHex,
+  splitBismillah,
+} from '../data/quranConfig';
 import { useNumeralFormat } from '../context/NumeralContext';
 import { useMadinahPageFont } from '../data/madinahFontLoader';
 import {
@@ -23,6 +30,7 @@ import {
 } from './MushafOrnateFrame';
 import { OpeningMushafPage } from './OpeningMushafPage';
 import { KhatmQuranDuaSection } from './KhatmQuranDuaSection';
+import { BookmarkMarkerIcon } from './BookmarkMarkerIcon';
 
 interface MushafPageViewProps {
   pageData: MushafPageData | null;
@@ -37,6 +45,9 @@ interface MushafPageViewProps {
   playingAyahNumber: number | null;
   stoppingPoint: StoppingPoint | null;
   bookmarkedNumbers: Set<number>;
+  bookmarkedByAyah?: Map<number, BookmarkItem>;
+  defaultBookmarkShape?: BookmarkShapeId;
+  defaultBookmarkColor?: BookmarkColorId;
   onOpenAyahMenu: (ayah: AyahItem, clientX: number, clientY: number) => void;
   onPlayFromAyah: (ayah: AyahItem) => void;
   onRetry: () => void;
@@ -260,6 +271,9 @@ export const MushafPageView: React.FC<MushafPageViewProps> = ({
   playingAyahNumber,
   stoppingPoint,
   bookmarkedNumbers,
+  bookmarkedByAyah,
+  defaultBookmarkShape = 'ribbon',
+  defaultBookmarkColor = 'red',
   onOpenAyahMenu,
   onPlayFromAyah,
   onRetry,
@@ -356,6 +370,9 @@ export const MushafPageView: React.FC<MushafPageViewProps> = ({
         playingAyahNumber={playingAyahNumber}
         stoppingPoint={stoppingPoint}
         bookmarkedNumbers={bookmarkedNumbers}
+        bookmarkedByAyah={bookmarkedByAyah}
+        defaultBookmarkShape={defaultBookmarkShape}
+        defaultBookmarkColor={defaultBookmarkColor}
         onOpenAyahMenu={onOpenAyahMenu}
         onPlayFromAyah={onPlayFromAyah}
         continuousMode={continuousMode}
@@ -645,8 +662,13 @@ export const MushafPageView: React.FC<MushafPageViewProps> = ({
                     const isHighlighted = highlightedAyahNumber === word.ayahGlobalNumber;
                     const isStoppingPoint =
                       stoppingPoint?.globalAyahNumber === word.ayahGlobalNumber;
-                    const isBookmarked = bookmarkedNumbers.has(word.ayahGlobalNumber);
+                    const bookmarkEntry = bookmarkedByAyah?.get(word.ayahGlobalNumber);
+                    const isBookmarked =
+                      Boolean(bookmarkEntry) || bookmarkedNumbers.has(word.ayahGlobalNumber);
                     const isEndGlyph = word.charType === 'end';
+                    const bookmarkHex = isBookmarked
+                      ? getBookmarkColorHex(bookmarkEntry?.color || defaultBookmarkColor)
+                      : undefined;
 
                     const glyphText = qcfFontReady
                       ? word.codeV1
@@ -688,25 +710,40 @@ export const MushafPageView: React.FC<MushafPageViewProps> = ({
                             );
                           }
                         }}
-                        className={`tv-focusable inline-block whitespace-nowrap cursor-pointer rounded transition-colors ${
+                        className={`tv-focusable relative inline-block whitespace-nowrap cursor-pointer rounded transition-colors ${
                           isEndGlyph ? 'px-0.5' : 'px-[1px]'
                         }`}
                         style={{
                           backgroundColor:
                             isPlaying || isHighlighted
                               ? 'var(--accent-soft)'
-                              : isEndGlyph && (isStoppingPoint || isBookmarked)
+                              : isEndGlyph && isBookmarked && bookmarkHex
+                              ? `${bookmarkHex}22`
+                              : isEndGlyph && isStoppingPoint
                               ? 'var(--accent-soft)'
                               : 'transparent',
                           color: isPlaying
                             ? 'var(--accent)'
-                            : isEndGlyph &&
-                              (isStoppingPoint || isBookmarked || isHighlighted)
+                            : isEndGlyph && isBookmarked && bookmarkHex
+                            ? bookmarkHex
+                            : isEndGlyph && (isStoppingPoint || isHighlighted)
                             ? 'var(--accent)'
                             : 'var(--text-primary)',
                         }}
                       >
                         {glyphText}
+                        {isEndGlyph && isBookmarked && (
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute -top-2.5 left-1/2 -translate-x-1/2 z-10 drop-shadow-sm"
+                          >
+                            <BookmarkMarkerIcon
+                              shape={bookmarkEntry?.shape || defaultBookmarkShape}
+                              hex={bookmarkHex}
+                              size={13}
+                            />
+                          </span>
+                        )}
                       </span>
                     );
                   })}
@@ -739,7 +776,11 @@ export const MushafPageView: React.FC<MushafPageViewProps> = ({
             const isPlaying = playingAyahNumber === ayah.number;
             const isHighlighted = highlightedAyahNumber === ayah.number;
             const isStoppingPoint = stoppingPoint?.globalAyahNumber === ayah.number;
-            const isBookmarked = bookmarkedNumbers.has(ayah.number);
+            const bookmarkEntry = bookmarkedByAyah?.get(ayah.number);
+            const isBookmarked = Boolean(bookmarkEntry) || bookmarkedNumbers.has(ayah.number);
+            const bookmarkHex = isBookmarked
+              ? getBookmarkColorHex(bookmarkEntry?.color || defaultBookmarkColor)
+              : undefined;
 
             const useTajweed =
               (mushafMode === 'tajweed' || mushafMode === 'dar-marifah') &&
@@ -834,12 +875,14 @@ export const MushafPageView: React.FC<MushafPageViewProps> = ({
                     }}
                     title="خيارات الآية"
                     aria-label={`خيارات الآية ${ayah.numberInSurah}`}
-                    className="tv-focusable inline cursor-pointer align-middle focus:outline-none"
+                    className="tv-focusable relative inline-flex items-center cursor-pointer align-middle focus:outline-none"
                   >
                     <AyahRosetteFallback
                       label={formatNum(ayah.numberInSurah)}
                       color={
-                        isStoppingPoint || isPlaying || isHighlighted || isBookmarked
+                        isBookmarked && bookmarkHex
+                          ? bookmarkHex
+                          : isStoppingPoint || isPlaying || isHighlighted
                           ? 'var(--accent)'
                           : frameStyle !== 'none'
                           ? frameHex
@@ -849,6 +892,18 @@ export const MushafPageView: React.FC<MushafPageViewProps> = ({
                       hasSajda={ayah.sajda}
                       isDarMarifah={isDarMarifah}
                     />
+                    {isBookmarked && (
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute -top-2 left-1/2 -translate-x-1/2 z-10 drop-shadow-sm"
+                      >
+                        <BookmarkMarkerIcon
+                          shape={bookmarkEntry?.shape || defaultBookmarkShape}
+                          hex={bookmarkHex}
+                          size={13}
+                        />
+                      </span>
+                    )}
                   </button>
                 </span>{' '}
               </React.Fragment>

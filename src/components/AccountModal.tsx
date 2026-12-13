@@ -24,7 +24,13 @@ import {
   type CloudReadingState,
   type DeviceKind,
 } from '../services/syncService';
-import { formatAuthErrorArabic, isRunningInIframe, type SignInOutcome } from '../firebase';
+import {
+  FIREBASE_AUTH_SETTINGS_URL,
+  formatAuthErrorArabic,
+  getFirebaseAuthErrorCode,
+  isRunningInIframe,
+  type SignInOutcome,
+} from '../firebase';
 import { useNumeralFormat } from '../context/NumeralContext';
 
 interface AccountModalProps {
@@ -76,11 +82,14 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   const { formatNum } = useNumeralFormat();
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [errorCode, setErrorCode] = useState<string>('');
   const [copiedUrl, setCopiedUrl] = useState(false);
+  const [copiedHost, setCopiedHost] = useState(false);
 
   useEffect(() => {
     if (open) {
       setErrorMsg(initialAuthError);
+      setErrorCode(initialAuthError ? getFirebaseAuthErrorCode(initialAuthError) : '');
     }
   }, [open, initialAuthError]);
 
@@ -95,6 +104,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
 
   const handleSignInClick = async (mode: 'auto' | 'redirect') => {
     setErrorMsg(null);
+    setErrorCode('');
     setBusy(true);
     try {
       const outcome = await onSignIn(mode);
@@ -102,6 +112,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
         return;
       }
     } catch (err) {
+      setErrorCode(getFirebaseAuthErrorCode(err));
       setErrorMsg(formatAuthErrorArabic(err));
     } finally {
       setBusy(false);
@@ -150,6 +161,18 @@ export const AccountModal: React.FC<AccountModalProps> = ({
       await navigator.clipboard.writeText(directUrl);
       setCopiedUrl(true);
       window.setTimeout(() => setCopiedUrl(false), 2200);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
+  const handleCopyHost = async () => {
+    if (!currentHost) return;
+    try {
+      await navigator.clipboard.writeText(currentHost);
+      setCopiedHost(true);
+      window.setTimeout(() => setCopiedHost(false), 2200);
     } catch {
       // ignore clipboard errors
     }
@@ -273,6 +296,36 @@ export const AccountModal: React.FC<AccountModalProps> = ({
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{displayedError}</span>
             </div>
+            {errorCode === 'auth/unauthorized-domain' && currentHost && (
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={handleCopyHost}
+                  className="tv-focusable inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer"
+                  style={{
+                    backgroundColor: '#ffffff',
+                    color: '#991b1b',
+                    border: '1px solid rgba(220, 38, 38, 0.35)',
+                  }}
+                >
+                  {copiedHost ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                  <span>{copiedHost ? 'تم نسخ النطاق' : `نسخ النطاق (${currentHost})`}</span>
+                </button>
+                <a
+                  href={FIREBASE_AUTH_SETTINGS_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="tv-focusable inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold"
+                  style={{
+                    backgroundColor: '#dc2626',
+                    color: '#ffffff',
+                  }}
+                >
+                  <ExternalLink className="w-3 h-3" />
+                  <span>فتح إعدادات Firebase Auth</span>
+                </a>
+              </div>
+            )}
             {user && syncStatus === 'error' && (
               <button
                 type="button"
