@@ -29,6 +29,7 @@ import {
   FRAME_COLOR_OPTIONS,
   FRAME_STYLE_OPTIONS,
   getScrollSpeedInfo,
+  MUSHAF_MODE_OPTIONS,
   SCROLL_SPEED_PRESETS,
   THEME_OPTIONS,
 } from '../data/quranConfig';
@@ -275,11 +276,7 @@ export const ScreenQuickOptions: React.FC<ScreenQuickOptionsProps> = ({
           >
             <Palette className="w-3.5 h-3.5" />
             <span>
-              {mushafMode === 'dar-marifah'
-                ? 'تجويد دار المعرفة'
-                : mushafMode === 'tajweed'
-                ? 'مصحف التجويد الملون'
-                : 'المصحف العادي'}
+              {MUSHAF_MODE_OPTIONS.find((m) => m.id === mushafMode)?.label || 'المصحف العادي'}
             </span>
           </button>
 

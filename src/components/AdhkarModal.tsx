@@ -142,8 +142,8 @@ export const AdhkarModal: React.FC<AdhkarModalProps> = ({
     readJsonStorage<string[]>(ADHKAR_STORAGE.favorites, [])
   );
   const [dhikrFontSize, setDhikrFontSize] = useState<number>(() => {
-    const saved = readJsonStorage<number>(ADHKAR_STORAGE.fontSize, 23);
-    return Math.max(16, Math.min(34, Number(saved) || 23));
+    const saved = readJsonStorage<number>(ADHKAR_STORAGE.fontSize, 24);
+    return Math.max(16, Math.min(44, Number(saved) || 24));
   });
 
   // Electronic Tasbih State
@@ -353,7 +353,7 @@ export const AdhkarModal: React.FC<AdhkarModalProps> = ({
                 <BookHeart className="w-5 h-5" />
               </div>
               <div className="min-w-0">
-                <h2 className="text-base sm:text-lg font-bold truncate">
+                <h2 className="font-adhkar text-base sm:text-lg font-bold truncate">
                   أذكار المسلم · حصن المسلم
                 </h2>
                 <p className="text-[11px] truncate" style={{ color: 'var(--text-secondary)' }}>
@@ -385,7 +385,7 @@ export const AdhkarModal: React.FC<AdhkarModalProps> = ({
               </button>
 
               <div
-                className="hidden sm:inline-flex items-center rounded-xl overflow-hidden"
+                className="inline-flex items-center rounded-xl overflow-hidden"
                 style={{
                   backgroundColor: 'var(--bg-elevated)',
                   border: '1px solid var(--border-hairline)',
@@ -395,6 +395,7 @@ export const AdhkarModal: React.FC<AdhkarModalProps> = ({
                   type="button"
                   onClick={() => setDhikrFontSize((s) => Math.max(16, s - 2))}
                   aria-label="تصغير خط الأذكار"
+                  title="تصغير الخط"
                   className="tv-focusable p-2 cursor-pointer"
                 >
                   <Minus className="w-3.5 h-3.5" />
@@ -404,8 +405,9 @@ export const AdhkarModal: React.FC<AdhkarModalProps> = ({
                 </span>
                 <button
                   type="button"
-                  onClick={() => setDhikrFontSize((s) => Math.min(34, s + 2))}
+                  onClick={() => setDhikrFontSize((s) => Math.min(44, s + 2))}
                   aria-label="تكبير خط الأذكار"
+                  title="تكبير الخط"
                   className="tv-focusable p-2 cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
@@ -527,7 +529,7 @@ export const AdhkarModal: React.FC<AdhkarModalProps> = ({
                 }}
               >
                 <p
-                  className="font-quran font-bold leading-relaxed"
+                  className="font-adhkar font-semibold leading-relaxed"
                   style={{ fontSize: `${Math.max(22, dhikrFontSize + 2)}px` }}
                 >
                   {currentTasbih.text}
@@ -739,10 +741,10 @@ export const AdhkarModal: React.FC<AdhkarModalProps> = ({
 
                     <div className="my-auto py-2 space-y-4">
                       <p
-                        className="font-quran text-center leading-loose"
+                        className="font-adhkar font-semibold text-center leading-loose"
                         style={{
                           fontSize: `${dhikrFontSize}px`,
-                          lineHeight: 2,
+                          lineHeight: 1.95,
                           color: 'var(--text-primary)',
                         }}
                       >

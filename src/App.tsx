@@ -5,7 +5,6 @@ import {
   BookMarked,
   BookOpen,
   Bookmark,
-  BookmarkCheck,
   ChevronsDown,
   Cloud,
   Play,
@@ -37,6 +36,7 @@ import {
   formatDigits,
   getBookmarkColorHex,
   getScrollSpeedInfo,
+  MUSHAF_MODE_OPTIONS,
   RECITER_OPTIONS,
   THEME_OPTIONS,
 } from './data/quranConfig';
@@ -137,7 +137,9 @@ export default function App() {
   });
   const [mushafMode, setMushafMode] = useState<MushafMode>(() => {
     const saved = readStorage<string>(STORAGE_KEYS.mushafMode, 'classic');
-    return saved === 'tajweed' || saved === 'dar-marifah' ? saved : 'classic';
+    return MUSHAF_MODE_OPTIONS.some((m) => m.id === saved)
+      ? (saved as MushafMode)
+      : 'classic';
   });
   const [numeralStyle, setNumeralStyle] = useState<NumeralStyle>(() =>
     readStorage<string>(STORAGE_KEYS.numeralStyle, 'arabic') === 'english' ? 'english' : 'arabic'
@@ -490,6 +492,7 @@ export default function App() {
   const spreadModeRef = useRef<SpreadMode>(spreadMode);
   const scrollSpeedRef = useRef<ScrollSpeed>(scrollSpeed);
   const loadingPageRef = useRef<boolean>(loadingPage);
+  const autoScrollRef = useRef<boolean>(autoScroll);
 
   useEffect(() => {
     loadedPagesRef.current = loadedPages;
@@ -510,6 +513,10 @@ export default function App() {
   useEffect(() => {
     loadingPageRef.current = loadingPage;
   }, [loadingPage]);
+
+  useEffect(() => {
+    autoScrollRef.current = autoScroll;
+  }, [autoScroll]);
 
   // Append next page(s) below when scrolling down or preloading
   const appendNextStreamPage = useCallback(async () => {
@@ -1122,29 +1129,6 @@ export default function App() {
     navigateToPage(Math.max(1, currentPage - spreadMode));
   }, [currentPage, spreadMode, navigateToPage]);
 
-  // Open the compact Fasilah / quick actions sheet near click coordinates
-  const openCompactMenuAt = useCallback(
-    (ayah: AyahItem, clientX: number, clientY: number) => {
-      setSelectedAyah(ayah);
-      const menuWidth = 316;
-      const menuHeight = 440;
-      const x = clientX > 0 ? clientX : window.innerWidth / 2;
-      const y = clientY > 0 ? clientY : window.innerHeight / 2;
-
-      const left = Math.max(
-        12,
-        Math.min(window.innerWidth - menuWidth - 12, x - menuWidth / 2)
-      );
-      const top =
-        y + menuHeight + 16 > window.innerHeight
-          ? Math.max(12, window.innerHeight - menuHeight - 12)
-          : Math.max(12, y + 10);
-
-      setAyahSaveMenu({ ayah, top, left });
-    },
-    []
-  );
-
   // Find exact or nearest Ayah to a screen Y position on the visible page
   const findNearestAyahForPoint = useCallback(
     (clientY: number, targetEl?: HTMLElement | null): AyahItem | null => {
@@ -1405,6 +1389,35 @@ export default function App() {
       handleSetColoredBookmark(ayah, bookmarkColor, bookmarkShape, true);
     },
     [handleSetColoredBookmark, bookmarkColor, bookmarkShape]
+  );
+
+  // Open the compact Fasilah / quick actions sheet near click coordinates
+  const openCompactMenuAt = useCallback(
+    (ayah: AyahItem, clientX: number, clientY: number, autoSaveOnNumber = false) => {
+      if (autoScrollRef.current || suppressNextClickRef.current) return;
+
+      setSelectedAyah(ayah);
+      if (autoSaveOnNumber && !bookmarkedByAyah.has(ayah.number)) {
+        handleSetColoredBookmark(ayah, bookmarkColor, bookmarkShape, false);
+      }
+
+      const menuWidth = 316;
+      const menuHeight = 440;
+      const x = clientX > 0 ? clientX : window.innerWidth / 2;
+      const y = clientY > 0 ? clientY : window.innerHeight / 2;
+
+      const left = Math.max(
+        12,
+        Math.min(window.innerWidth - menuWidth - 12, x - menuWidth / 2)
+      );
+      const top =
+        y + menuHeight + 16 > window.innerHeight
+          ? Math.max(12, window.innerHeight - menuHeight - 12)
+          : Math.max(12, y + 10);
+
+      setAyahSaveMenu({ ayah, top, left });
+    },
+    [bookmarkedByAyah, handleSetColoredBookmark, bookmarkColor, bookmarkShape]
   );
 
   const handleResumeStoppingPoint = useCallback(() => {
@@ -1947,10 +1960,13 @@ export default function App() {
   useEffect(() => {
     if (!autoScroll) return;
 
+    setAyahSaveMenu(null);
     let stopped = false;
     let rafId = 0;
     let lastTime = performance.now();
     let fraction = 0;
+    let clickResetTimer = 0;
+    let activeClickBlocker: ((ev: MouseEvent) => void) | null = null;
 
     const tick = (now: number) => {
       if (stopped) return;
@@ -1979,6 +1995,7 @@ export default function App() {
 
         if (remaining <= 2 && lastLoadedPage >= 605 && !loadingStreamNextRef.current) {
           stopped = true;
+          autoScrollRef.current = false;
           setAutoScroll(false);
           showToast('تم الوصول إلى نهاية المصحف الشريف');
           return;
@@ -1990,20 +2007,37 @@ export default function App() {
 
     rafId = window.requestAnimationFrame(tick);
 
-    // Tap ANY part of the screen to stop auto-scroll right on the visible page & clicked ayah
+    // First tap while auto-scrolling ONLY stops auto-scroll; compact menu only opens on next tap
     const handleScreenTapStop = (e: PointerEvent) => {
       const target = e.target as HTMLElement | null;
       if (target?.closest('[data-autoscroll-control="true"]')) {
         return;
       }
       stopped = true;
+      autoScrollRef.current = false;
       e.preventDefault();
       e.stopPropagation();
 
       suppressNextClickRef.current = true;
-      window.setTimeout(() => {
+      if (activeClickBlocker) {
+        window.removeEventListener('click', activeClickBlocker, { capture: true });
+      }
+      activeClickBlocker = (clickEv: MouseEvent) => {
+        clickEv.preventDefault();
+        clickEv.stopPropagation();
         suppressNextClickRef.current = false;
-      }, 260);
+        window.clearTimeout(clickResetTimer);
+        activeClickBlocker = null;
+      };
+      window.addEventListener('click', activeClickBlocker, { capture: true, once: true });
+      window.clearTimeout(clickResetTimer);
+      clickResetTimer = window.setTimeout(() => {
+        suppressNextClickRef.current = false;
+        if (activeClickBlocker) {
+          window.removeEventListener('click', activeClickBlocker, { capture: true });
+          activeClickBlocker = null;
+        }
+      }, 650);
 
       syncVisiblePageFromScroll();
 
@@ -2030,9 +2064,8 @@ export default function App() {
         currentPageRef.current = anchorPageNum;
         setCurrentPage(anchorPageNum);
       }
-
       if (nearest) {
-        openCompactMenuAt(nearest, e.clientX, e.clientY);
+        setSelectedAyah(nearest);
       }
       showToast('تم إيقاف التمرير التلقائي');
 
@@ -2056,20 +2089,20 @@ export default function App() {
       window.clearTimeout(timerId);
       window.cancelAnimationFrame(rafId);
       window.removeEventListener('pointerdown', handleScreenTapStop, { capture: true });
+      // Keep clickResetTimer/activeClickBlocker alive briefly to swallow the paired click event
     };
   }, [
     autoScroll,
     appendNextStreamPage,
     syncVisiblePageFromScroll,
     findNearestAyahForPoint,
-    openCompactMenuAt,
     showToast,
   ]);
 
   // Tapping ANY place on the screen opens the small compact menu (Image 2)
   const handleScreenAreaClick = useCallback(
     (e: React.MouseEvent<HTMLElement>) => {
-      if (autoScroll || suppressNextClickRef.current) return;
+      if (autoScroll || autoScrollRef.current || suppressNextClickRef.current) return;
       const target = e.target as HTMLElement | null;
       if (!target) return;
 
@@ -2089,7 +2122,7 @@ export default function App() {
 
       const nearest = findNearestAyahForPoint(e.clientY, target);
       if (nearest) {
-        openCompactMenuAt(nearest, e.clientX, e.clientY);
+        openCompactMenuAt(nearest, e.clientX, e.clientY, false);
       } else if (currentPageRef.current === 605) {
         setScreenOptionsOpen(true);
       }
@@ -2382,10 +2415,6 @@ export default function App() {
     return rows;
   }, [loadedPages, spreadMode]);
 
-  const showResumeStrip =
-    stoppingPoint !== null &&
-    !loadedPages.some((p) => p.page === stoppingPoint.page);
-
   const speedInfo = getScrollSpeedInfo(scrollSpeed);
   const isDarkTheme = THEME_OPTIONS.find((t) => t.id === theme)?.isDark ?? false;
 
@@ -2490,43 +2519,6 @@ export default function App() {
             </div>
           )}
 
-          {/* Quick Resume Last Stopping Point Ribbon */}
-          {!autoScroll && !remoteResumeBanner && showResumeStrip && stoppingPoint && (
-            <div
-              data-screen-ui="true"
-              className="mb-5 max-w-[780px] mx-auto rounded-xl px-5 py-3 flex flex-wrap items-center justify-between gap-4"
-              style={{
-                backgroundColor: 'var(--bg-surface)',
-                border: '1px solid var(--border-hairline)',
-              }}
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <BookmarkCheck className="w-5 h-5 shrink-0" style={{ color: 'var(--accent)' }} />
-                <p className="text-sm truncate">
-                  <span style={{ color: 'var(--text-secondary)' }}>
-                    آخر نقطة توقف{stoppingPoint.device ? ` (${getDeviceLabelAr(stoppingPoint.device)})` : ''}:{' '}
-                  </span>
-                  <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
-                    {stoppingPoint.surahName} · الآية{' '}
-                    {formatNum(stoppingPoint.ayahNumberInSurah)} · صفحة{' '}
-                    {formatNum(stoppingPoint.page)}
-                  </span>
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={handleResumeStoppingPoint}
-                className="tv-focusable px-4 py-2 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer"
-                style={{
-                  backgroundColor: 'var(--accent)',
-                  color: 'var(--accent-fg)',
-                }}
-              >
-                العودة إلى نقطة التوقف
-              </button>
-            </div>
-          )}
-
           {/* Vertical Mushaf Pages Stream (Tafsir hidden from page until requested) */}
           {loadedPages.length === 0 ? (
             <div className="max-w-[780px] mx-auto">
@@ -2624,9 +2616,11 @@ export default function App() {
           open={screenOptionsOpen}
           mushafMode={mushafMode}
           onToggleMushafMode={() =>
-            setMushafMode((m) =>
-              m === 'classic' ? 'tajweed' : m === 'tajweed' ? 'dar-marifah' : 'classic'
-            )
+            setMushafMode((m) => {
+              const idx = MUSHAF_MODE_OPTIONS.findIndex((o) => o.id === m);
+              const next = MUSHAF_MODE_OPTIONS[(idx + 1) % MUSHAF_MODE_OPTIONS.length];
+              return next.id;
+            })
           }
           numeralStyle={numeralStyle}
           onToggleNumeralStyle={() =>
@@ -2673,9 +2667,10 @@ export default function App() {
         {/* Ayah Fasilah & Quick Actions Sheet (Image 2 style) */}
         {ayahSaveMenu && (() => {
           const currentMenuBookmark = bookmarkedByAyah.get(ayahSaveMenu.ayah.number);
-          const replaceableBookmarks = enrichedBookmarks
+          const replaceableBookmarks = [...enrichedBookmarks]
             .filter((b) => b.globalAyahNumber !== ayahSaveMenu.ayah.number)
-            .slice(0, 6);
+            .sort((a, b) => b.updatedAt - a.updatedAt)
+            .slice(0, 1);
           const activeMarkerColor = currentMenuBookmark?.color || bookmarkColor;
           const activeMarkerShape = currentMenuBookmark?.shape || bookmarkShape;
 
@@ -2806,7 +2801,7 @@ export default function App() {
                 </div>
 
                 <div
-                  className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-2xl"
+                  className="flex items-center justify-start gap-2.5 px-2.5 py-2 rounded-2xl"
                   style={{
                     backgroundColor: 'var(--bg-elevated)',
                     border: '1px solid var(--border-hairline)',
@@ -2817,8 +2812,8 @@ export default function App() {
                     onClick={() => {
                       handleSetColoredBookmark(
                         ayahSaveMenu.ayah,
-                        bookmarkColor,
-                        bookmarkShape,
+                        activeMarkerColor,
+                        activeMarkerShape,
                         true
                       );
                     }}
@@ -2829,47 +2824,51 @@ export default function App() {
                     <OrnateAyahBadge label={formatNum(ayahSaveMenu.ayah.numberInSurah)} size={34} />
                   </button>
 
-                  <div className="flex items-center justify-between flex-1 gap-1 pr-1">
-                    {BOOKMARK_COLOR_OPTIONS.map((c) => {
-                      const isAppliedOnAyah = currentMenuBookmark?.color === c.id;
-                      const isPresetDefault = !currentMenuBookmark && bookmarkColor === c.id;
-                      const existingForColor = enrichedBookmarks.find(
-                        (b) => b.globalAyahNumber !== ayahSaveMenu.ayah.number && b.color === c.id
-                      );
-                      return (
-                        <button
-                          key={c.id}
-                          type="button"
-                          onClick={() => {
-                            handleSetColoredBookmark(
-                              ayahSaveMenu.ayah,
-                              c.id,
-                              bookmarkShape,
-                              true
-                            );
-                          }}
-                          title={
-                            existingForColor
-                              ? `فاصلة ${c.name} (محفوظة في ${existingForColor.surahName} - سيتم نقلها هنا)`
-                              : `فاصلة ${c.name}`
-                          }
-                          aria-label={`فاصلة ${c.name}`}
-                          className="tv-focusable relative flex items-center justify-center p-1.5 rounded-xl cursor-pointer transition-transform hover:scale-110"
-                          style={{
-                            backgroundColor:
-                              isAppliedOnAyah || isPresetDefault ? `${c.hex}22` : 'transparent',
-                            outline: isAppliedOnAyah
-                              ? `2px solid ${c.hex}`
-                              : isPresetDefault
-                              ? `1.5px dashed ${c.hex}`
-                              : 'none',
-                          }}
-                        >
-                          <BookmarkMarkerIcon shape={bookmarkShape} hex={c.hex} size={20} />
-                        </button>
-                      );
-                    })}
-                  </div>
+                  {(() => {
+                    const activeHex = getBookmarkColorHex(activeMarkerColor);
+                    const activeColorName =
+                      BOOKMARK_COLOR_OPTIONS.find((c) => c.id === activeMarkerColor)?.name || '';
+                    const isApplied = Boolean(currentMenuBookmark);
+                    const existingOther = enrichedBookmarks.find(
+                      (b) =>
+                        b.globalAyahNumber !== ayahSaveMenu.ayah.number &&
+                        b.color === activeMarkerColor
+                    );
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleSetColoredBookmark(
+                            ayahSaveMenu.ayah,
+                            activeMarkerColor,
+                            activeMarkerShape,
+                            true
+                          );
+                        }}
+                        title={
+                          isApplied
+                            ? `إزالة فاصلة ${activeColorName}`
+                            : existingOther
+                            ? `فاصلة ${activeColorName} (محفوظة في ${existingOther.surahName} - سيتم نقلها هنا)`
+                            : `إضافة فاصلة ${activeColorName}`
+                        }
+                        aria-label={`فاصلة ${activeColorName}`}
+                        className="tv-focusable relative flex items-center justify-center p-1.5 rounded-xl cursor-pointer transition-transform hover:scale-110"
+                        style={{
+                          backgroundColor: `${activeHex}22`,
+                          outline: isApplied
+                            ? `2px solid ${activeHex}`
+                            : `1.5px dashed ${activeHex}`,
+                        }}
+                      >
+                        <BookmarkMarkerIcon
+                          shape={activeMarkerShape}
+                          hex={activeHex}
+                          size={20}
+                        />
+                      </button>
+                    );
+                  })()}
                 </div>
               </div>
 
@@ -3058,7 +3057,7 @@ export default function App() {
           >
             <div className="flex items-center gap-2.5 min-w-0">
               <BookHeart className="w-5 h-5 shrink-0" style={{ color: 'var(--accent)' }} />
-              <p className="font-quran text-base leading-relaxed">{floatingDhikr}</p>
+              <p className="font-adhkar text-base leading-relaxed">{floatingDhikr}</p>
             </div>
             <button
               type="button"

@@ -30,7 +30,12 @@ interface OpeningMushafPageProps {
   bookmarkedByAyah?: Map<number, BookmarkItem>;
   defaultBookmarkShape?: BookmarkShapeId;
   defaultBookmarkColor?: BookmarkColorId;
-  onOpenAyahMenu: (ayah: AyahItem, clientX: number, clientY: number) => void;
+  onOpenAyahMenu: (
+    ayah: AyahItem,
+    clientX: number,
+    clientY: number,
+    autoSaveOnNumber?: boolean
+  ) => void;
   onPlayFromAyah: (ayah: AyahItem) => void;
   continuousMode?: boolean;
   isFirstContinuous?: boolean;
@@ -332,17 +337,45 @@ export const OpeningMushafPage: React.FC<OpeningMushafPageProps> = ({
   const firstAyah = pageData.ayahs[0];
   const surah = firstAyah.surah;
   const isDarMarifah = mushafMode === 'dar-marifah';
+  const isKuwait = mushafMode === 'kuwait';
+  const isBahrain = mushafMode === 'bahrain';
   const activeRules = isDarMarifah ? DAR_MARIFAH_RULES : TAJWEED_RULES;
 
-  // Color tokens faithful to the illuminated Mushaf photography
-  const paperBg = isDarkTheme ? 'var(--bg-elevated)' : '#f6f0e1';
-  const navy = isDarkTheme ? '#0e2047' : '#11254f';
-  const navyDeep = isDarkTheme ? '#091532' : '#0b1938';
+  // Color tokens faithful to the illuminated Mushaf photography & regional Mushaf editions
+  const paperBg = isDarkTheme
+    ? 'var(--bg-elevated)'
+    : isKuwait
+    ? '#faf6e8'
+    : isBahrain
+    ? '#fbf3e8'
+    : '#f6f0e1';
+  const navy = isKuwait
+    ? isDarkTheme
+      ? '#092e22'
+      : '#0c4a35'
+    : isBahrain
+    ? isDarkTheme
+      ? '#380b13'
+      : '#681523'
+    : isDarkTheme
+    ? '#0e2047'
+    : '#11254f';
+  const navyDeep = isKuwait
+    ? isDarkTheme
+      ? '#062018'
+      : '#083324'
+    : isBahrain
+    ? isDarkTheme
+      ? '#26070c'
+      : '#490e18'
+    : isDarkTheme
+    ? '#091532'
+    : '#0b1938';
   const gold = '#c89a42';
   const goldLight = '#ecd08c';
   const goldDeep = '#9c7124';
   const cream = '#f6ebd0';
-  const turquoise = '#6fb6d6';
+  const turquoise = isKuwait ? '#5bc09e' : isBahrain ? '#d98a5f' : '#6fb6d6';
   const circleBg = isDarkTheme ? '#131d2e' : '#faf4e3';
   const circleInk = isDarkTheme ? '#f5efe0' : '#1c1814';
 
@@ -1031,7 +1064,7 @@ export const OpeningMushafPage: React.FC<OpeningMushafPageProps> = ({
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  onOpenAyahMenu(ayah, e.clientX, e.clientY);
+                                  onOpenAyahMenu(ayah, e.clientX, e.clientY, true);
                                 }}
                                 title="خيارات الآية"
                                 aria-label={`خيارات الآية ${ayah.numberInSurah}`}

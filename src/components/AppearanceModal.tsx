@@ -45,6 +45,7 @@ import {
   FRAME_STYLE_OPTIONS,
   getBookmarkColorHex,
   getScrollSpeedInfo,
+  MUSHAF_MODE_OPTIONS,
   RECITER_OPTIONS,
   SCROLL_SPEED_PRESETS,
   TAFSIR_OPTIONS,
@@ -344,11 +345,7 @@ export const AppearanceModal: React.FC<AppearanceModalProps> = ({
             <p className="text-[11px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
               نوع المصحف:
             </p>
-            {[
-              { id: 'classic' as MushafMode, label: 'مصحف المدينة النبوية' },
-              { id: 'tajweed' as MushafMode, label: 'مصحف التجويد الملون' },
-              { id: 'dar-marifah' as MushafMode, label: 'مصحف دار المعرفة المجود' },
-            ].map((m) => {
+            {MUSHAF_MODE_OPTIONS.map((m) => {
               const active = mushafMode === m.id;
               return (
                 <button

@@ -58,6 +58,13 @@ const DEVICE_STORAGE_KEY = 'alnoor_device_kind_v1';
 const SESSION_STORAGE_KEY = 'alnoor_sync_session_id_v1';
 
 const VALID_DEVICES: DeviceKind[] = ['tv', 'phone', 'tablet', 'web'];
+const VALID_MUSHAF_MODES: MushafMode[] = [
+  'classic',
+  'tajweed',
+  'dar-marifah',
+  'kuwait',
+  'bahrain',
+];
 
 export function sanitizeId(raw: string, maxLen = 64): string {
   const cleaned = raw.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, maxLen);
@@ -259,10 +266,9 @@ export async function saveReadingSyncToCloud(
     stoppingUpdatedAt:
       hasStoppingPoint && sp ? Math.max(0, Math.round(sp.updatedAt || Date.now())) : 0,
     theme: safeString(state.preferences.theme, 30, 'parchment'),
-    mushafMode:
-      state.preferences.mushafMode === 'tajweed' || state.preferences.mushafMode === 'dar-marifah'
-        ? state.preferences.mushafMode
-        : 'classic',
+    mushafMode: VALID_MUSHAF_MODES.includes(state.preferences.mushafMode)
+      ? state.preferences.mushafMode
+      : 'classic',
     numeralStyle: state.preferences.numeralStyle === 'english' ? 'english' : 'arabic',
     frameStyle: safeString(state.preferences.frameStyle, 30, 'ornate'),
     frameColor: safeString(state.preferences.frameColor, 30, 'emerald'),
@@ -339,10 +345,9 @@ export function subscribeReadingSync(
           : 'web',
         preferences: {
           theme: safeString(String(d.theme || 'parchment'), 30, 'parchment') as ThemeId,
-          mushafMode:
-            d.mushafMode === 'tajweed' || d.mushafMode === 'dar-marifah'
-              ? d.mushafMode
-              : 'classic',
+          mushafMode: VALID_MUSHAF_MODES.includes(d.mushafMode as MushafMode)
+            ? (d.mushafMode as MushafMode)
+            : 'classic',
           numeralStyle: d.numeralStyle === 'english' ? 'english' : 'arabic',
           frameStyle: safeString(String(d.frameStyle || 'ornate'), 30, 'ornate') as FrameStyle,
           frameColor: safeString(String(d.frameColor || 'emerald'), 30, 'emerald') as FrameColorId,

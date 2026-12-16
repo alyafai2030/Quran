@@ -2,9 +2,22 @@ import type {
   BookmarkColorId,
   BookmarkShapeId,
   FrameStyle,
+  MushafMode,
   NumeralStyle,
   ThemeId,
 } from '../types/quran';
+
+export const MUSHAF_MODE_OPTIONS: Array<{
+  id: MushafMode;
+  label: string;
+  shortLabel: string;
+}> = [
+  { id: 'classic', label: 'مصحف المدينة النبوية', shortLabel: 'مصحف المدينة' },
+  { id: 'tajweed', label: 'مصحف التجويد الملون', shortLabel: 'مصحف التجويد' },
+  { id: 'dar-marifah', label: 'مصحف دار المعرفة المجود', shortLabel: 'دار المعرفة' },
+  { id: 'kuwait', label: 'مصحف الكويت', shortLabel: 'مصحف الكويت' },
+  { id: 'bahrain', label: 'مصحف البحرين', shortLabel: 'مصحف البحرين' },
+];
 
 export interface ThemeOption {
   id: ThemeId;
@@ -114,11 +127,11 @@ export const JUZ_START_PAGES: Array<{ juz: number; name: string; page: number }>
   { juz: 4, name: 'الجزء الرابع', page: 62 },
   { juz: 5, name: 'الجزء الخامس', page: 82 },
   { juz: 6, name: 'الجزء السادس', page: 102 },
-  { juz: 7, name: 'الجزء السابع', page: 121 },
+  { juz: 7, name: 'الجزء السابع', page: 122 },
   { juz: 8, name: 'الجزء الثامن', page: 142 },
   { juz: 9, name: 'الجزء التاسع', page: 162 },
   { juz: 10, name: 'الجزء العاشر', page: 182 },
-  { juz: 11, name: 'الجزء الحادي عشر', page: 201 },
+  { juz: 11, name: 'الجزء الحادي عشر', page: 202 },
   { juz: 12, name: 'الجزء الثاني عشر', page: 222 },
   { juz: 13, name: 'الجزء الثالث عشر', page: 242 },
   { juz: 14, name: 'الجزء الرابع عشر', page: 262 },
@@ -139,6 +152,16 @@ export const JUZ_START_PAGES: Array<{ juz: number; name: string; page: number }>
   { juz: 29, name: 'الجزء التاسع والعشرون', page: 562 },
   { juz: 30, name: 'الجزء الثلاثون', page: 582 },
 ];
+
+export function getJuzForPage(pageNum: number): number {
+  const safePage = Math.max(1, Math.min(604, Math.floor(pageNum) || 1));
+  for (let i = JUZ_START_PAGES.length - 1; i >= 0; i--) {
+    if (safePage >= JUZ_START_PAGES[i].page) {
+      return JUZ_START_PAGES[i].juz;
+    }
+  }
+  return 1;
+}
 
 export function toArabicDigits(num: number | string): string {
   const digits = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];

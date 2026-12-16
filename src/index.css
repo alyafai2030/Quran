@@ -115,8 +115,17 @@
   font-display: swap;
 }
 
+@font-face {
+  font-family: "NotoKufiArabic";
+  src: url("./assets/fonts/NotoKufiArabic-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
   --font-quran: "UthmanicHafs", serif;
+  --font-adhkar: "NotoKufiArabic", "Noto Kufi Arabic", "IBM Plex Sans Arabic", sans-serif;
 }
 
 html,
@@ -131,6 +140,11 @@ body {
 
 .font-quran {
   font-family: var(--font-quran);
+  font-feature-settings: "kern" 1, "liga" 1, "calt" 1;
+}
+
+.font-adhkar {
+  font-family: var(--font-adhkar);
   font-feature-settings: "kern" 1, "liga" 1, "calt" 1;
 }
 

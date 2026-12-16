@@ -172,7 +172,7 @@ service cloud.firestore {
         data.mushafMode is string &&
         data.mushafMode.size() >= 1 &&
         data.mushafMode.size() <= 30 &&
-        (data.mushafMode == 'classic' || data.mushafMode == 'tajweed' || data.mushafMode == 'dar-marifah') &&
+        (data.mushafMode == 'classic' || data.mushafMode == 'tajweed' || data.mushafMode == 'dar-marifah' || data.mushafMode == 'kuwait' || data.mushafMode == 'bahrain') &&
         data.numeralStyle is string &&
         data.numeralStyle.size() >= 1 &&
         data.numeralStyle.size() <= 20 &&

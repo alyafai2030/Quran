@@ -24,6 +24,7 @@ import type {
 } from '../types/quran';
 import {
   getScrollSpeedInfo,
+  MUSHAF_MODE_OPTIONS,
   RECITER_OPTIONS,
   THEME_OPTIONS,
   toArabicDigits,
@@ -161,11 +162,7 @@ export const AudioControlBar: React.FC<AudioControlBarProps> = ({
           >
             <Palette className="w-3.5 h-3.5" />
             <span>
-              {mushafMode === 'dar-marifah'
-                ? 'دار المعرفة'
-                : mushafMode === 'tajweed'
-                  ? 'مصحف التجويد'
-                  : 'المصحف العادي'}
+              {MUSHAF_MODE_OPTIONS.find((m) => m.id === mushafMode)?.shortLabel || 'المصحف العادي'}
             </span>
           </button>
 

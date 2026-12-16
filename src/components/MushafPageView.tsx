@@ -13,6 +13,7 @@ import type {
 import {
   FRAME_COLOR_OPTIONS,
   getBookmarkColorHex,
+  getJuzForPage,
   splitBismillah,
 } from '../data/quranConfig';
 import { useNumeralFormat } from '../context/NumeralContext';
@@ -48,7 +49,12 @@ interface MushafPageViewProps {
   bookmarkedByAyah?: Map<number, BookmarkItem>;
   defaultBookmarkShape?: BookmarkShapeId;
   defaultBookmarkColor?: BookmarkColorId;
-  onOpenAyahMenu: (ayah: AyahItem, clientX: number, clientY: number) => void;
+  onOpenAyahMenu: (
+    ayah: AyahItem,
+    clientX: number,
+    clientY: number,
+    autoSaveOnNumber?: boolean
+  ) => void;
   onPlayFromAyah: (ayah: AyahItem) => void;
   onRetry: () => void;
   continuousMode?: boolean;
@@ -97,6 +103,8 @@ const SurahHeaderCartouche: React.FC<{
   frameStyle: FrameStyle;
   frameHex: string;
   isDarMarifah?: boolean;
+  editionAccentHex?: string;
+  editionTintBg?: string;
 }> = ({
   surahName,
   revelationType,
@@ -105,73 +113,93 @@ const SurahHeaderCartouche: React.FC<{
   frameStyle,
   frameHex,
   isDarMarifah = false,
-}) => (
-  <div
-    className="relative flex flex-col items-center justify-center py-2 px-5 my-1.5 rounded-lg text-center select-none"
-    style={{
-      backgroundColor: isDarMarifah ? '#eef4ea' : 'var(--bg-surface)',
-      backgroundImage: isDarMarifah
-        ? 'linear-gradient(90deg, rgba(21,128,61,0.12) 0%, rgba(197,155,39,0.18) 50%, rgba(21,128,61,0.12) 100%)'
-        : undefined,
-      border: isDarMarifah
-        ? '1.5px solid #c59b27'
-        : frameStyle === 'none'
-        ? '1px solid var(--border-hairline)'
-        : `1.5px solid ${frameHex}99`,
-      boxShadow: isDarMarifah
-        ? 'inset 0 0 0 2px #fcf7e8, inset 0 0 0 3.5px #15803d'
-        : frameStyle === 'ornate'
-        ? `inset 0 0 0 2px var(--bg-elevated), inset 0 0 0 3.5px ${frameHex}55`
-        : undefined,
-    }}
-  >
-    <div className="flex items-center gap-3 w-full justify-center">
-      <span
-        className="hidden sm:block h-px flex-1 max-w-[110px]"
-        style={{
-          backgroundColor: isDarMarifah
-            ? '#c59b27'
+  editionAccentHex,
+  editionTintBg,
+}) => {
+  const customAccent = isDarMarifah ? '#14532d' : editionAccentHex;
+  return (
+    <div
+      className="relative flex flex-col items-center justify-center py-2 px-5 my-1.5 rounded-lg text-center select-none"
+      style={{
+        backgroundColor: isDarMarifah
+          ? '#eef4ea'
+          : editionTintBg || 'var(--bg-surface)',
+        backgroundImage: isDarMarifah
+          ? 'linear-gradient(90deg, rgba(21,128,61,0.12) 0%, rgba(197,155,39,0.18) 50%, rgba(21,128,61,0.12) 100%)'
+          : editionAccentHex
+          ? `linear-gradient(90deg, ${editionAccentHex}18 0%, rgba(197,155,39,0.16) 50%, ${editionAccentHex}18 100%)`
+          : undefined,
+        border:
+          isDarMarifah || editionAccentHex
+            ? '1.5px solid #c59b27'
             : frameStyle === 'none'
-            ? 'var(--border-hairline)'
-            : `${frameHex}66`,
-        }}
-      />
-      <h2
-        className="font-quran font-bold tracking-normal leading-snug"
+            ? '1px solid var(--border-hairline)'
+            : `1.5px solid ${frameHex}99`,
+        boxShadow: isDarMarifah
+          ? 'inset 0 0 0 2px #fcf7e8, inset 0 0 0 3.5px #15803d'
+          : editionAccentHex
+          ? `inset 0 0 0 2px var(--bg-elevated), inset 0 0 0 3.5px ${editionAccentHex}`
+          : frameStyle === 'ornate'
+          ? `inset 0 0 0 2px var(--bg-elevated), inset 0 0 0 3.5px ${frameHex}55`
+          : undefined,
+      }}
+    >
+      <div className="flex items-center gap-3 w-full justify-center">
+        <span
+          className="hidden sm:block h-px flex-1 max-w-[110px]"
+          style={{
+            backgroundColor:
+              isDarMarifah || editionAccentHex
+                ? '#c59b27'
+                : frameStyle === 'none'
+                ? 'var(--border-hairline)'
+                : `${frameHex}66`,
+          }}
+        />
+        <h2
+          className="font-quran font-bold tracking-normal leading-snug"
+          style={{
+            fontSize: `${Math.max(20, Math.min(28, fontSize * 0.86))}px`,
+            color: customAccent
+              ? customAccent
+              : frameStyle === 'none'
+              ? 'var(--accent)'
+              : frameHex,
+          }}
+        >
+          {surahName}
+        </h2>
+        <span
+          className="hidden sm:block h-px flex-1 max-w-[110px]"
+          style={{
+            backgroundColor:
+              isDarMarifah || editionAccentHex
+                ? '#c59b27'
+                : frameStyle === 'none'
+                ? 'var(--border-hairline)'
+                : `${frameHex}66`,
+          }}
+        />
+      </div>
+      <p
+        className="font-ui text-[11px] leading-tight mt-0.5"
         style={{
-          fontSize: `${Math.max(20, Math.min(28, fontSize * 0.86))}px`,
           color: isDarMarifah
-            ? '#14532d'
-            : frameStyle === 'none'
-            ? 'var(--accent)'
-            : frameHex,
+            ? '#3f6212'
+            : editionAccentHex
+            ? editionAccentHex
+            : 'var(--text-secondary)',
         }}
       >
-        {surahName}
-      </h2>
-      <span
-        className="hidden sm:block h-px flex-1 max-w-[110px]"
-        style={{
-          backgroundColor: isDarMarifah
-            ? '#c59b27'
-            : frameStyle === 'none'
-            ? 'var(--border-hairline)'
-            : `${frameHex}66`,
-        }}
-      />
+        {revelationType === 'Meccan' ? 'مكية' : 'مدنية'}
+        <span className="mx-1.5" aria-hidden="true">
+          ·
+        </span>
+        <span className="tabular-nums">{ayahsCountLabel} آية</span>
+      </p>
     </div>
-    <p
-      className="font-ui text-[11px] leading-tight mt-0.5"
-      style={{ color: isDarMarifah ? '#3f6212' : 'var(--text-secondary)' }}
-    >
-      {revelationType === 'Meccan' ? 'مكية' : 'مدنية'}
-      <span className="mx-1.5" aria-hidden="true">
-        ·
-      </span>
-      <span className="tabular-nums">{ayahsCountLabel} آية</span>
-    </p>
-  </div>
-);
+  );
+};
 
 const AyahRosetteFallback: React.FC<{
   label: string;
@@ -382,6 +410,33 @@ export const MushafPageView: React.FC<MushafPageViewProps> = ({
     );
   }
   const isDarMarifah = mushafMode === 'dar-marifah';
+  const isKuwait = mushafMode === 'kuwait';
+  const isBahrain = mushafMode === 'bahrain';
+  const editionAccentHex = isKuwait
+    ? isDarkTheme
+      ? '#34d399'
+      : '#0d5c43'
+    : isBahrain
+    ? isDarkTheme
+      ? '#f87171'
+      : '#8b1e2b'
+    : undefined;
+  const editionTintBg = !isDarkTheme
+    ? isKuwait
+      ? '#eef6f1'
+      : isBahrain
+      ? '#faeff1'
+      : undefined
+    : undefined;
+  const editionPaperBg = !isDarkTheme
+    ? isKuwait
+      ? '#fcf9ee'
+      : isBahrain
+      ? '#fdf6eb'
+      : isDarMarifah
+      ? '#fcf7e8'
+      : undefined
+    : undefined;
   const activeRules = isDarMarifah ? DAR_MARIFAH_RULES : TAJWEED_RULES;
 
   const useOrnateMushafFrame = frameStyle === 'ornate';
@@ -390,10 +445,11 @@ export const MushafPageView: React.FC<MushafPageViewProps> = ({
     frameStyle === 'navy-scroll' ||
     frameStyle === 'classic-vector';
   const hasRichFrame = useOrnateMushafFrame || isImageFrame;
+  const effectiveAccentHex = editionAccentHex || frameHex;
 
   const outerFrameStyle: React.CSSProperties = hasRichFrame
     ? {
-        backgroundColor: isDarMarifah && !isDarkTheme ? '#fcf7e8' : 'var(--bg-elevated)',
+        backgroundColor: editionPaperBg || 'var(--bg-elevated)',
         color: isDarMarifah && !isDarkTheme ? '#1c1917' : 'var(--text-primary)',
         boxShadow: isDarkTheme
           ? '0 10px 28px rgba(0, 0, 0, 0.38)'
@@ -425,19 +481,19 @@ export const MushafPageView: React.FC<MushafPageViewProps> = ({
         }
     : frameStyle === 'none'
     ? {
-        backgroundColor: 'var(--bg-elevated)',
+        backgroundColor: editionPaperBg || 'var(--bg-elevated)',
         border: '1px solid var(--border-hairline)',
       }
     : isOpeningPage
     ? {
-        backgroundColor: 'var(--bg-elevated)',
-        border: `3px solid ${frameHex}`,
-        boxShadow: `inset 0 0 0 6px var(--bg-elevated), inset 0 0 0 8px ${frameHex}, inset 0 0 0 12px var(--bg-surface), inset 0 0 0 13.5px ${frameHex}88`,
+        backgroundColor: editionPaperBg || 'var(--bg-elevated)',
+        border: `3px solid ${effectiveAccentHex}`,
+        boxShadow: `inset 0 0 0 6px var(--bg-elevated), inset 0 0 0 8px ${effectiveAccentHex}, inset 0 0 0 12px var(--bg-surface), inset 0 0 0 13.5px ${effectiveAccentHex}88`,
       }
     : {
-        backgroundColor: 'var(--bg-elevated)',
-        border: `2px solid ${frameHex}`,
-        boxShadow: `inset 0 0 0 4px var(--bg-elevated), inset 0 0 0 5.5px ${frameHex}88`,
+        backgroundColor: editionPaperBg || 'var(--bg-elevated)',
+        border: `2px solid ${effectiveAccentHex}`,
+        boxShadow: `inset 0 0 0 4px var(--bg-elevated), inset 0 0 0 5.5px ${effectiveAccentHex}88`,
       };
 
   const radiusClass = hasRichFrame
@@ -458,7 +514,7 @@ export const MushafPageView: React.FC<MushafPageViewProps> = ({
       : '';
 
   const useMadinahLines =
-    mushafMode === 'classic' &&
+    (mushafMode === 'classic' || mushafMode === 'kuwait' || mushafMode === 'bahrain') &&
     Array.isArray(pageData.madinahLines) &&
     pageData.madinahLines.length > 0;
 
@@ -569,15 +625,17 @@ export const MushafPageView: React.FC<MushafPageViewProps> = ({
           <span
             className="font-quran text-base md:text-lg font-bold shrink-0 px-2.5 py-0.5 rounded tabular-nums"
             style={{
-              color: 'var(--text-primary)',
+              color: editionAccentHex || 'var(--text-primary)',
               border:
-                frameStyle === 'none'
+                frameStyle === 'none' && !editionAccentHex
                   ? '1px solid var(--border-hairline)'
-                  : `1px solid ${frameHex}55`,
-              backgroundColor: 'var(--bg-surface)',
+                  : `1px solid ${effectiveAccentHex}55`,
+              backgroundColor: editionTintBg || 'var(--bg-surface)',
             }}
           >
-            {isKhatmPage ? `صفحة ${formatNum(605)}` : `الجزء ${formatNum(firstAyah?.juz ?? 30)}`}
+            {isKhatmPage
+              ? `صفحة ${formatNum(605)}`
+              : `الجزء ${formatNum(getJuzForPage(pageData.page))}`}
           </span>
         </header>
       )}
@@ -634,7 +692,9 @@ export const MushafPageView: React.FC<MushafPageViewProps> = ({
                       ayahsCountLabel={formatNum(startingAyah.surah.numberOfAyahs)}
                       fontSize={fontSize}
                       frameStyle={frameStyle}
-                      frameHex={frameHex}
+                      frameHex={effectiveAccentHex}
+                      editionAccentHex={editionAccentHex}
+                      editionTintBg={editionTintBg}
                     />
                     {showBismillah && (
                       <p
@@ -691,7 +751,7 @@ export const MushafPageView: React.FC<MushafPageViewProps> = ({
                         onClick={(e) => {
                           if (!ayah) return;
                           e.stopPropagation();
-                          onOpenAyahMenu(ayah, e.clientX, e.clientY);
+                          onOpenAyahMenu(ayah, e.clientX, e.clientY, isEndGlyph);
                         }}
                         onDoubleClick={(e) => {
                           if (!ayah) return;
@@ -706,7 +766,8 @@ export const MushafPageView: React.FC<MushafPageViewProps> = ({
                             onOpenAyahMenu(
                               ayah,
                               rect.left + rect.width / 2,
-                              rect.bottom
+                              rect.bottom,
+                              isEndGlyph
                             );
                           }
                         }}
@@ -728,6 +789,8 @@ export const MushafPageView: React.FC<MushafPageViewProps> = ({
                             ? bookmarkHex
                             : isEndGlyph && (isStoppingPoint || isHighlighted)
                             ? 'var(--accent)'
+                            : isEndGlyph && editionAccentHex
+                            ? editionAccentHex
                             : 'var(--text-primary)',
                         }}
                       >
@@ -799,8 +862,10 @@ export const MushafPageView: React.FC<MushafPageViewProps> = ({
                       ayahsCountLabel={formatNum(ayah.surah.numberOfAyahs)}
                       fontSize={fontSize}
                       frameStyle={frameStyle}
-                      frameHex={frameHex}
+                      frameHex={effectiveAccentHex}
                       isDarMarifah={isDarMarifah}
+                      editionAccentHex={editionAccentHex}
+                      editionTintBg={editionTintBg}
                     />
                     {hasBismillahHeader && (
                       <p
@@ -871,7 +936,7 @@ export const MushafPageView: React.FC<MushafPageViewProps> = ({
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      onOpenAyahMenu(ayah, e.clientX, e.clientY);
+                      onOpenAyahMenu(ayah, e.clientX, e.clientY, true);
                     }}
                     title="خيارات الآية"
                     aria-label={`خيارات الآية ${ayah.numberInSurah}`}
@@ -884,6 +949,8 @@ export const MushafPageView: React.FC<MushafPageViewProps> = ({
                           ? bookmarkHex
                           : isStoppingPoint || isPlaying || isHighlighted
                           ? 'var(--accent)'
+                          : editionAccentHex
+                          ? editionAccentHex
                           : frameStyle !== 'none'
                           ? frameHex
                           : 'var(--text-secondary)'

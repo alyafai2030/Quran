@@ -155,7 +155,7 @@
         "mushafMode": {
           "type": "string",
           "description": "Selected Mushaf script/tajweed mode.",
-          "enum": ["classic", "tajweed", "dar-marifah"],
+          "enum": ["classic", "tajweed", "dar-marifah", "kuwait", "bahrain"],
           "maxLength": 30
         },
         "numeralStyle": {
