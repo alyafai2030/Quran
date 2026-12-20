@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Bell,
   BookHeart,
@@ -121,6 +122,79 @@ const DhikrAyahBadge: React.FC<{ label: string }> = ({ label }) => {
   );
 };
 
+// Shared AudioContext for synthesizing a soft haptic vibration buzz alert
+let sharedAudioCtx: AudioContext | null = null;
+
+function getAudioContext(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) return null;
+  if (!sharedAudioCtx) {
+    sharedAudioCtx = new AudioCtx();
+  }
+  if (sharedAudioCtx.state === 'suspended') {
+    void sharedAudioCtx.resume().catch(() => {});
+  }
+  return sharedAudioCtx;
+}
+
+function playTransitionVibrationAlert(): void {
+  // 1. Hardware haptic vibration on supported phones/tablets
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate([55, 45, 75]);
+    }
+  } catch {
+    // ignore unsupported vibration API
+  }
+
+  // 2. Audible vibration buzz cue (works on phones, iOS, desktop, and Smart TVs)
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const pulses = [
+      { start: 0, duration: 0.085, freqStart: 135, freqEnd: 105, peak: 0.16 },
+      { start: 0.125, duration: 0.105, freqStart: 145, freqEnd: 112, peak: 0.19 },
+    ];
+
+    for (const p of pulses) {
+      const osc = ctx.createOscillator();
+      const lfo = ctx.createOscillator();
+      const lfoGain = ctx.createGain();
+      const masterGain = ctx.createGain();
+
+      // Low buzz base wave modulated slightly to resemble a phone vibration pulse
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(p.freqStart, now + p.start);
+      osc.frequency.exponentialRampToValueAtTime(p.freqEnd, now + p.start + p.duration);
+
+      lfo.type = 'sine';
+      lfo.frequency.setValueAtTime(42, now + p.start);
+      lfoGain.gain.setValueAtTime(22, now + p.start);
+      lfo.connect(lfoGain);
+      lfoGain.connect(osc.frequency);
+
+      masterGain.gain.setValueAtTime(0.0001, now + p.start);
+      masterGain.gain.linearRampToValueAtTime(p.peak, now + p.start + 0.015);
+      masterGain.gain.exponentialRampToValueAtTime(0.0001, now + p.start + p.duration);
+
+      osc.connect(masterGain);
+      masterGain.connect(ctx.destination);
+
+      osc.start(now + p.start);
+      lfo.start(now + p.start);
+      osc.stop(now + p.start + p.duration + 0.01);
+      lfo.stop(now + p.start + p.duration + 0.01);
+    }
+  } catch {
+    // ignore Web Audio autoplay restrictions or errors
+  }
+}
+
 export const AdhkarModal: React.FC<AdhkarModalProps> = ({
   open,
   autoAdhkarEnabled,
@@ -142,8 +216,8 @@ export const AdhkarModal: React.FC<AdhkarModalProps> = ({
     readJsonStorage<string[]>(ADHKAR_STORAGE.favorites, [])
   );
   const [dhikrFontSize, setDhikrFontSize] = useState<number>(() => {
-    const saved = readJsonStorage<number>(ADHKAR_STORAGE.fontSize, 24);
-    return Math.max(16, Math.min(44, Number(saved) || 24));
+    const saved = readJsonStorage<number>(ADHKAR_STORAGE.fontSize, 26);
+    return Math.max(16, Math.min(46, Number(saved) || 26));
   });
 
   // Electronic Tasbih State
@@ -156,6 +230,8 @@ export const AdhkarModal: React.FC<AdhkarModalProps> = ({
   );
 
   const autoAdvanceTimerRef = useRef<number | null>(null);
+  const contentScrollRef = useRef<HTMLDivElement | null>(null);
+  const pointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
     writeJsonStorage(ADHKAR_STORAGE.favorites, favoriteIds);
@@ -177,6 +253,33 @@ export const AdhkarModal: React.FC<AdhkarModalProps> = ({
     };
   }, []);
 
+  // Lock background Quran page scrolling completely while Adhkar full-screen page is open
+  useEffect(() => {
+    if (!open) return;
+    const html = document.documentElement;
+    const body = document.body;
+    const prevHtmlOverflow = html.style.overflow;
+    const prevBodyOverflow = body.style.overflow;
+    const prevBodyOverscroll = body.style.overscrollBehavior;
+
+    html.style.overflow = 'hidden';
+    body.style.overflow = 'hidden';
+    body.style.overscrollBehavior = 'none';
+
+    return () => {
+      html.style.overflow = prevHtmlOverflow;
+      body.style.overflow = prevBodyOverflow;
+      body.style.overscrollBehavior = prevBodyOverscroll;
+    };
+  }, [open]);
+
+  // Reset scroll position to top when moving to another dhikr / category / tab
+  useEffect(() => {
+    if (open && contentScrollRef.current) {
+      contentScrollRef.current.scrollTop = 0;
+    }
+  }, [open, currentIndex, activeCategoryId, viewMode]);
+
   const activeCategory: AdhkarCategory = useMemo(
     () =>
       ADHKAR_CATEGORIES.find((c) => c.id === activeCategoryId) || ADHKAR_CATEGORIES[0],
@@ -197,7 +300,6 @@ export const AdhkarModal: React.FC<AdhkarModalProps> = ({
     return list;
   }, [favoriteSet]);
 
-  // Active list of items in single-page reader (either category adhkar or favorites)
   const activeList: Array<{ categoryTitle: string; item: DhikrItem }> = useMemo(() => {
     if (viewMode === 'favorites') {
       return favoriteItems;
@@ -208,12 +310,25 @@ export const AdhkarModal: React.FC<AdhkarModalProps> = ({
     }));
   }, [viewMode, favoriteItems, activeCategory]);
 
-  // Clamp index when switching lists
   const safeIndex =
     activeList.length === 0 ? 0 : Math.min(currentIndex, activeList.length - 1);
   const currentEntry = activeList[safeIndex] || null;
 
-  if (!open) return null;
+  const advanceToNextDhikr = useCallback(() => {
+    if (autoAdvanceTimerRef.current) {
+      window.clearTimeout(autoAdvanceTimerRef.current);
+      autoAdvanceTimerRef.current = null;
+    }
+    setCurrentIndex((idx) => {
+      if (idx + 1 < activeList.length) {
+        playTransitionVibrationAlert();
+        return idx + 1;
+      }
+      return idx;
+    });
+  }, [activeList.length]);
+
+  if (!open || typeof document === 'undefined') return null;
 
   const getRemaining = (item: DhikrItem) =>
     remainingMap[item.id] !== undefined ? remainingMap[item.id] : item.count;
@@ -229,10 +344,13 @@ export const AdhkarModal: React.FC<AdhkarModalProps> = ({
   };
 
   const handleTapCurrentDhikr = (item: DhikrItem) => {
+    // Prime AudioContext directly inside the user gesture for reliable sound playback
+    getAudioContext();
+
     const current = getRemaining(item);
     if (current <= 0) {
       if (safeIndex + 1 < activeList.length) {
-        setCurrentIndex(safeIndex + 1);
+        advanceToNextDhikr();
       }
       return;
     }
@@ -241,23 +359,37 @@ export const AdhkarModal: React.FC<AdhkarModalProps> = ({
     setRemainingMap((prev) => ({ ...prev, [item.id]: next }));
 
     if (next === 0) {
-      if (typeof navigator !== 'undefined' && navigator.vibrate) {
-        navigator.vibrate(28);
-      }
       if (safeIndex + 1 < activeList.length) {
         if (autoAdvanceTimerRef.current) {
           window.clearTimeout(autoAdvanceTimerRef.current);
         }
         autoAdvanceTimerRef.current = window.setTimeout(() => {
-          setCurrentIndex((idx) =>
-            idx + 1 < activeList.length ? idx + 1 : idx
-          );
-          autoAdvanceTimerRef.current = null;
-        }, 260);
+          advanceToNextDhikr();
+        }, 220);
       } else {
+        playTransitionVibrationAlert();
         onShowToast('تم إتمام أذكار هذا القسم بحمد الله');
       }
     }
+  };
+
+  const handleContentPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    pointerDownPosRef.current = { x: e.clientX, y: e.clientY };
+  };
+
+  const handleContentClick = (e: React.MouseEvent<HTMLDivElement>, item: DhikrItem) => {
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, a')) return;
+
+    // Ignore clicks that were actually drags/scrolls on long adhkar
+    const down = pointerDownPosRef.current;
+    pointerDownPosRef.current = null;
+    if (down) {
+      const dist = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+      if (dist > 10) return;
+    }
+
+    handleTapCurrentDhikr(item);
   };
 
   const handleResetActiveList = () => {
@@ -273,6 +405,9 @@ export const AdhkarModal: React.FC<AdhkarModalProps> = ({
       return next;
     });
     setCurrentIndex(0);
+    if (contentScrollRef.current) {
+      contentScrollRef.current.scrollTop = 0;
+    }
     onShowToast('تمت إعادة ضبط العدادات');
   };
 
@@ -297,14 +432,13 @@ export const AdhkarModal: React.FC<AdhkarModalProps> = ({
     TASBIH_PHRASES.find((p) => p.id === selectedTasbihId) || TASBIH_PHRASES[0];
 
   const handleTasbihTap = () => {
+    getAudioContext();
     setTasbihTotal((t) => t + 1);
     setTasbihCount((prev) => {
       const next = prev + 1;
       if (tasbihTarget > 0 && next >= tasbihTarget) {
         setTasbihCycles((c) => c + 1);
-        if (typeof navigator !== 'undefined' && navigator.vibrate) {
-          navigator.vibrate([30, 30, 30]);
-        }
+        playTransitionVibrationAlert();
         return 0;
       }
       return next;
@@ -314,349 +448,393 @@ export const AdhkarModal: React.FC<AdhkarModalProps> = ({
   const tasbihProgressPct =
     tasbihTarget > 0 ? Math.min(100, Math.round((tasbihCount / tasbihTarget) * 100)) : 100;
 
-  return (
+  const stopEventBubble = (e: React.SyntheticEvent) => {
+    e.stopPropagation();
+  };
+
+  const pageContent = (
     <div
       role="dialog"
       aria-modal="true"
       aria-label="أذكار المسلم وحصن المسلم"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-sm p-3 md:p-6"
-      onClick={onClose}
+      dir="rtl"
+      className="fixed inset-0 z-[120] w-full h-[100dvh] flex flex-col overflow-hidden isolate overscroll-none"
+      style={{
+        backgroundColor: 'var(--bg-canvas)',
+        color: 'var(--text-primary)',
+      }}
+      onClick={stopEventBubble}
+      onPointerDown={stopEventBubble}
+      onPointerUp={stopEventBubble}
+      onTouchStart={stopEventBubble}
+      onTouchMove={stopEventBubble}
+      onTouchEnd={stopEventBubble}
+      onWheel={stopEventBubble}
     >
-      <div
-        dir="rtl"
-        className="w-full max-w-3xl max-h-[90vh] flex flex-col rounded-2xl shadow-2xl overflow-hidden"
+      {/* Full-Width Pinned Top Header */}
+      <header
+        className="shrink-0 w-full px-4 sm:px-6 md:px-8 pt-3.5 pb-2.5 space-y-2.5"
         style={{
           backgroundColor: 'var(--bg-surface)',
-          border: '1px solid var(--border-hairline)',
-          color: 'var(--text-primary)',
+          borderBottom: '1px solid var(--border-hairline)',
         }}
-        onClick={(e) => e.stopPropagation()}
       >
-        {/* Single-Interface Header */}
-        <div
-          className="px-4 sm:px-6 pt-4 pb-3 shrink-0 space-y-3"
-          style={{
-            backgroundColor: 'var(--bg-surface)',
-            borderBottom: '1px solid var(--border-hairline)',
-          }}
-        >
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div
-                className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
-                style={{
-                  backgroundColor: 'var(--accent-soft)',
-                  color: 'var(--accent)',
-                  border: '1px solid var(--border-hairline)',
-                }}
-              >
-                <BookHeart className="w-5 h-5" />
-              </div>
-              <div className="min-w-0">
-                <h2 className="font-adhkar text-base sm:text-lg font-bold truncate">
-                  أذكار المسلم · حصن المسلم
-                </h2>
-                <p className="text-[11px] truncate" style={{ color: 'var(--text-secondary)' }}>
-                  اضغط على الذكر للعد والانتقال التلقائي للذكر التالي
-                </p>
-              </div>
+        <div className="max-w-5xl mx-auto flex items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div
+              className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+              style={{
+                backgroundColor: 'var(--accent-soft)',
+                color: 'var(--accent)',
+                border: '1px solid var(--border-hairline)',
+              }}
+            >
+              <BookHeart className="w-5 h-5" />
             </div>
-
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={onToggleAutoAdhkar}
-                title="تفعيل أو إيقاف الأذكار التلقائية أثناء القراءة"
-                className="tv-focusable inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-[11px] font-semibold cursor-pointer"
-                style={{
-                  backgroundColor: autoAdhkarEnabled
-                    ? 'var(--accent-soft)'
-                    : 'var(--bg-elevated)',
-                  color: autoAdhkarEnabled ? 'var(--accent)' : 'var(--text-secondary)',
-                  border: autoAdhkarEnabled
-                    ? '1px solid var(--accent)'
-                    : '1px solid var(--border-hairline)',
-                }}
-              >
-                <Bell className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">
-                  تلقائي: {autoAdhkarEnabled ? 'مفعل' : 'متوقف'}
-                </span>
-              </button>
-
-              <div
-                className="inline-flex items-center rounded-xl overflow-hidden"
-                style={{
-                  backgroundColor: 'var(--bg-elevated)',
-                  border: '1px solid var(--border-hairline)',
-                }}
-              >
-                <button
-                  type="button"
-                  onClick={() => setDhikrFontSize((s) => Math.max(16, s - 2))}
-                  aria-label="تصغير خط الأذكار"
-                  title="تصغير الخط"
-                  className="tv-focusable p-2 cursor-pointer"
-                >
-                  <Minus className="w-3.5 h-3.5" />
-                </button>
-                <span className="px-1.5 text-xs tabular-nums font-semibold">
-                  {formatNum(dhikrFontSize)}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setDhikrFontSize((s) => Math.min(44, s + 2))}
-                  aria-label="تكبير خط الأذكار"
-                  title="تكبير الخط"
-                  className="tv-focusable p-2 cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                </button>
-              </div>
-
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="إغلاق الأذكار"
-                className="tv-focusable p-2 rounded-xl cursor-pointer"
-                style={{
-                  backgroundColor: 'var(--bg-elevated)',
-                  color: 'var(--text-secondary)',
-                  border: '1px solid var(--border-hairline)',
-                }}
-              >
-                <X className="w-4 h-4" />
-              </button>
+            <div className="min-w-0">
+              <h2 className="font-adhkar text-base sm:text-lg font-bold truncate">
+                أذكار المسلم · حصن المسلم
+              </h2>
+              <p className="text-[11px] truncate hidden sm:block" style={{ color: 'var(--text-secondary)' }}>
+                اضغط على الذكر للعد والانتقال التلقائي للذكر التالي
+              </p>
             </div>
           </div>
 
-          {/* Unified Single-Row Category + Tasbih + Favorites Selector */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-            {ADHKAR_CATEGORIES.map((cat) => {
-              const active = viewMode === 'adhkar' && activeCategoryId === cat.id;
-              return (
-                <button
-                  key={cat.id}
-                  type="button"
-                  onClick={() => handleSelectCategory(cat.id)}
-                  className="tv-focusable px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
-                  style={{
-                    backgroundColor: active ? 'var(--accent)' : 'var(--bg-elevated)',
-                    color: active ? 'var(--accent-fg)' : 'var(--text-secondary)',
-                    border: '1px solid var(--border-hairline)',
-                  }}
-                >
-                  {cat.title}
-                </button>
-              );
-            })}
-
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={() => {
-                setViewMode('tasbih');
-              }}
-              className="tv-focusable px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={onToggleAutoAdhkar}
+              title="تفعيل أو إيقاف الأذكار التلقائية أثناء القراءة"
+              className="tv-focusable inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-[11px] font-semibold cursor-pointer"
               style={{
-                backgroundColor:
-                  viewMode === 'tasbih' ? 'var(--accent)' : 'var(--bg-elevated)',
-                color:
-                  viewMode === 'tasbih' ? 'var(--accent-fg)' : 'var(--text-secondary)',
-                border: '1px solid var(--border-hairline)',
+                backgroundColor: autoAdhkarEnabled
+                  ? 'var(--accent-soft)'
+                  : 'var(--bg-elevated)',
+                color: autoAdhkarEnabled ? 'var(--accent)' : 'var(--text-secondary)',
+                border: autoAdhkarEnabled
+                  ? '1px solid var(--accent)'
+                  : '1px solid var(--border-hairline)',
               }}
             >
-              السبحة الإلكترونية
+              <Bell className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">
+                تلقائي: {autoAdhkarEnabled ? 'مفعل' : 'متوقف'}
+              </span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                setViewMode('favorites');
-                setCurrentIndex(0);
-              }}
-              className="tv-focusable px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+            <div
+              className="inline-flex items-center rounded-xl overflow-hidden"
               style={{
-                backgroundColor:
-                  viewMode === 'favorites' ? 'var(--accent)' : 'var(--bg-elevated)',
-                color:
-                  viewMode === 'favorites' ? 'var(--accent-fg)' : 'var(--text-secondary)',
+                backgroundColor: 'var(--bg-elevated)',
                 border: '1px solid var(--border-hairline)',
               }}
             >
-              المفضلة ({formatNum(favoriteItems.length)})
+              <button
+                type="button"
+                onClick={() => setDhikrFontSize((s) => Math.max(16, s - 2))}
+                aria-label="تصغير خط الأذكار"
+                title="تصغير الخط"
+                className="tv-focusable p-2 cursor-pointer"
+              >
+                <Minus className="w-3.5 h-3.5" />
+              </button>
+              <span className="px-1.5 text-xs tabular-nums font-semibold">
+                {formatNum(dhikrFontSize)}
+              </span>
+              <button
+                type="button"
+                onClick={() => setDhikrFontSize((s) => Math.min(46, s + 2))}
+                aria-label="تكبير خط الأذكار"
+                title="تكبير الخط"
+                className="tv-focusable p-2 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="إغلاق الأذكار"
+              className="tv-focusable p-2 rounded-xl cursor-pointer"
+              style={{
+                backgroundColor: 'var(--bg-elevated)',
+                color: 'var(--text-secondary)',
+                border: '1px solid var(--border-hairline)',
+              }}
+            >
+              <X className="w-4 h-4" />
             </button>
           </div>
         </div>
 
-        {/* Unified Single-Screen Content Area */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6 flex flex-col justify-between gap-4">
-          {viewMode === 'tasbih' ? (
-            <div className="max-w-xl mx-auto w-full space-y-4 my-auto">
-              <div className="flex flex-wrap justify-center gap-1.5">
-                {TASBIH_PHRASES.map((phrase) => {
-                  const active = phrase.id === currentTasbih.id;
+        {/* Category Tabs Row */}
+        <div className="max-w-5xl mx-auto flex items-center gap-1.5 overflow-x-auto pb-0.5">
+          {ADHKAR_CATEGORIES.map((cat) => {
+            const active = viewMode === 'adhkar' && activeCategoryId === cat.id;
+            return (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => handleSelectCategory(cat.id)}
+                className="tv-focusable px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                style={{
+                  backgroundColor: active ? 'var(--accent)' : 'var(--bg-elevated)',
+                  color: active ? 'var(--accent-fg)' : 'var(--text-secondary)',
+                  border: '1px solid var(--border-hairline)',
+                }}
+              >
+                {cat.title}
+              </button>
+            );
+          })}
+
+          <button
+            type="button"
+            onClick={() => setViewMode('tasbih')}
+            className="tv-focusable px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+            style={{
+              backgroundColor:
+                viewMode === 'tasbih' ? 'var(--accent)' : 'var(--bg-elevated)',
+              color:
+                viewMode === 'tasbih' ? 'var(--accent-fg)' : 'var(--text-secondary)',
+              border: '1px solid var(--border-hairline)',
+            }}
+          >
+            السبحة الإلكترونية
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setViewMode('favorites');
+              setCurrentIndex(0);
+            }}
+            className="tv-focusable px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+            style={{
+              backgroundColor:
+                viewMode === 'favorites' ? 'var(--accent)' : 'var(--bg-elevated)',
+              color:
+                viewMode === 'favorites' ? 'var(--accent-fg)' : 'var(--text-secondary)',
+              border: '1px solid var(--border-hairline)',
+            }}
+          >
+            المفضلة ({formatNum(favoriteItems.length)})
+          </button>
+        </div>
+      </header>
+
+      {/* Main Full-Page Body */}
+      {viewMode === 'tasbih' ? (
+        <div
+          ref={contentScrollRef}
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain adhkar-scrollbar px-4 sm:px-8 py-6"
+          style={{ backgroundColor: 'var(--bg-canvas)' }}
+        >
+          <div className="max-w-2xl mx-auto w-full min-h-full flex flex-col items-center justify-center gap-6">
+            <div className="flex flex-wrap justify-center gap-2">
+              {TASBIH_PHRASES.map((phrase) => {
+                const active = phrase.id === currentTasbih.id;
+                return (
+                  <button
+                    key={phrase.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedTasbihId(phrase.id);
+                      setTasbihTarget(phrase.defaultTarget);
+                      setTasbihCount(0);
+                    }}
+                    className="tv-focusable px-3.5 py-2 rounded-xl text-xs font-medium cursor-pointer"
+                    style={{
+                      backgroundColor: active
+                        ? 'var(--accent-soft)'
+                        : 'var(--bg-surface)',
+                      color: active ? 'var(--accent)' : 'var(--text-primary)',
+                      border: active
+                        ? '1.5px solid var(--accent)'
+                        : '1px solid var(--border-hairline)',
+                    }}
+                  >
+                    {phrase.text}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="w-full flex flex-col items-center text-center space-y-5">
+              <p
+                className="font-adhkar font-semibold leading-relaxed"
+                style={{ fontSize: `${Math.max(24, dhikrFontSize + 4)}px` }}
+              >
+                {currentTasbih.text}
+              </p>
+              <p className="text-sm max-w-lg" style={{ color: 'var(--text-secondary)' }}>
+                {currentTasbih.fadl}
+              </p>
+
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {[33, 99, 100, 0].map((targetVal) => {
+                  const active = tasbihTarget === targetVal;
                   return (
                     <button
-                      key={phrase.id}
+                      key={targetVal}
                       type="button"
                       onClick={() => {
-                        setSelectedTasbihId(phrase.id);
-                        setTasbihTarget(phrase.defaultTarget);
+                        setTasbihTarget(targetVal);
                         setTasbihCount(0);
                       }}
-                      className="tv-focusable px-3 py-1.5 rounded-xl text-xs font-medium cursor-pointer"
+                      className="tv-focusable px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer"
                       style={{
-                        backgroundColor: active
-                          ? 'var(--accent-soft)'
-                          : 'var(--bg-elevated)',
-                        color: active ? 'var(--accent)' : 'var(--text-primary)',
-                        border: active
-                          ? '1.5px solid var(--accent)'
-                          : '1px solid var(--border-hairline)',
+                        backgroundColor: active ? 'var(--accent)' : 'var(--bg-surface)',
+                        color: active ? 'var(--accent-fg)' : 'var(--text-secondary)',
+                        border: '1px solid var(--border-hairline)',
                       }}
                     >
-                      {phrase.text}
+                      {targetVal === 0 ? 'مفتوح' : `هدف ${formatNum(targetVal)}`}
                     </button>
                   );
                 })}
               </div>
 
-              <div
-                className="rounded-2xl p-5 flex flex-col items-center text-center space-y-4"
+              <button
+                type="button"
+                onClick={handleTasbihTap}
+                className="tv-focusable relative w-48 h-48 rounded-full flex flex-col items-center justify-center cursor-pointer shadow-lg select-none"
                 style={{
-                  backgroundColor: 'var(--bg-elevated)',
-                  border: '1px solid var(--border-hairline)',
+                  background: `conic-gradient(var(--accent) ${tasbihProgressPct}%, var(--bg-surface) 0)`,
+                  padding: '8px',
+                }}
+                aria-label="اضغط للتسبيح"
+              >
+                <div
+                  className="w-full h-full rounded-full flex flex-col items-center justify-center"
+                  style={{
+                    backgroundColor: 'var(--bg-canvas)',
+                    border: '1px solid var(--border-hairline)',
+                  }}
+                >
+                  <span
+                    className="text-5xl font-bold tabular-nums"
+                    style={{ color: 'var(--accent)' }}
+                  >
+                    {formatNum(tasbihCount)}
+                  </span>
+                  <span className="text-xs mt-1.5" style={{ color: 'var(--text-secondary)' }}>
+                    {tasbihTarget > 0 ? `من ${formatNum(tasbihTarget)}` : 'اضغط للتسبيح'}
+                  </span>
+                </div>
+              </button>
+
+              <div className="flex flex-wrap items-center justify-center gap-5 text-sm">
+                <span style={{ color: 'var(--text-secondary)' }}>
+                  الدورات:{' '}
+                  <strong className="tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                    {formatNum(tasbihCycles)}
+                  </strong>
+                </span>
+                <span style={{ color: 'var(--text-secondary)' }}>
+                  الإجمالي:{' '}
+                  <strong className="tabular-nums" style={{ color: 'var(--accent)' }}>
+                    {formatNum(tasbihTotal)}
+                  </strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTasbihCount(0);
+                    setTasbihCycles(0);
+                  }}
+                  className="tv-focusable inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    color: 'var(--text-secondary)',
+                    border: '1px solid var(--border-hairline)',
+                  }}
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>تصفير</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : !currentEntry ? (
+        <div
+          ref={contentScrollRef}
+          className="flex-1 min-h-0 flex flex-col items-center justify-center px-6 text-center space-y-3"
+          style={{ backgroundColor: 'var(--bg-canvas)' }}
+        >
+          <Heart
+            className="w-10 h-10 mx-auto opacity-40"
+            style={{ color: 'var(--text-muted)' }}
+          />
+          <p className="text-sm sm:text-base" style={{ color: 'var(--text-secondary)' }}>
+            لا توجد أذكار في المفضلة بعد. اضغط على أيقونة القلب لحفظ أي ذكر هنا.
+          </p>
+        </div>
+      ) : (
+        (() => {
+          const { item, categoryTitle } = currentEntry;
+          const remaining = getRemaining(item);
+          const done = remaining === 0;
+          const completedInItem = item.count - remaining;
+          const itemPct = Math.round((completedInItem / item.count) * 100);
+          const isFav = favoriteSet.has(item.id);
+
+          return (
+            <>
+              {/* Pinned Progress Strip */}
+              <div
+                className="shrink-0 w-full px-4 sm:px-6 md:px-8 py-2.5"
+                style={{
+                  backgroundColor: 'var(--bg-canvas)',
+                  borderBottom: '1px solid var(--border-hairline)',
                 }}
               >
-                <p
-                  className="font-adhkar font-semibold leading-relaxed"
-                  style={{ fontSize: `${Math.max(22, dhikrFontSize + 2)}px` }}
-                >
-                  {currentTasbih.text}
-                </p>
-                <p className="text-xs max-w-md" style={{ color: 'var(--text-secondary)' }}>
-                  {currentTasbih.fadl}
-                </p>
-
-                <div className="flex flex-wrap items-center justify-center gap-1.5">
-                  {[33, 99, 100, 0].map((targetVal) => {
-                    const active = tasbihTarget === targetVal;
-                    return (
+                <div className="max-w-4xl mx-auto space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-bold" style={{ color: 'var(--accent)' }}>
+                      {categoryTitle} · الذكر {formatNum(safeIndex + 1)} من{' '}
+                      {formatNum(activeList.length)}
+                    </span>
+                    <div className="flex items-center gap-1.5">
                       <button
-                        key={targetVal}
                         type="button"
-                        onClick={() => {
-                          setTasbihTarget(targetVal);
-                          setTasbihCount(0);
-                        }}
-                        className="tv-focusable px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer"
+                        onClick={(e) => handleToggleFavorite(item.id, e)}
+                        aria-label={isFav ? 'إزالة من المفضلة' : 'إضافة للمفضلة'}
+                        title={isFav ? 'إزالة من المفضلة' : 'إضافة للمفضلة'}
+                        className="tv-focusable p-1.5 rounded-lg cursor-pointer"
                         style={{
-                          backgroundColor: active ? 'var(--accent)' : 'var(--bg-surface)',
-                          color: active ? 'var(--accent-fg)' : 'var(--text-secondary)',
+                          backgroundColor: isFav
+                            ? 'var(--accent-soft)'
+                            : 'var(--bg-surface)',
+                          color: isFav ? 'var(--accent)' : 'var(--text-secondary)',
                           border: '1px solid var(--border-hairline)',
                         }}
                       >
-                        {targetVal === 0 ? 'مفتوح' : `هدف ${formatNum(targetVal)}`}
+                        <Heart className={`w-3.5 h-3.5 ${isFav ? 'fill-current' : ''}`} />
                       </button>
-                    );
-                  })}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handleTasbihTap}
-                  className="tv-focusable relative w-40 h-40 rounded-full flex flex-col items-center justify-center cursor-pointer active:scale-95 transition-transform shadow-lg select-none"
-                  style={{
-                    background: `conic-gradient(var(--accent) ${tasbihProgressPct}%, var(--bg-surface) 0)`,
-                    padding: '7px',
-                  }}
-                  aria-label="اضغط للتسبيح"
-                >
-                  <div
-                    className="w-full h-full rounded-full flex flex-col items-center justify-center"
-                    style={{
-                      backgroundColor: 'var(--bg-surface)',
-                      border: '1px solid var(--border-hairline)',
-                    }}
-                  >
-                    <span
-                      className="text-4xl font-bold tabular-nums"
-                      style={{ color: 'var(--accent)' }}
-                    >
-                      {formatNum(tasbihCount)}
-                    </span>
-                    <span className="text-xs mt-1" style={{ color: 'var(--text-secondary)' }}>
-                      {tasbihTarget > 0 ? `من ${formatNum(tasbihTarget)}` : 'اضغط للتسبيح'}
-                    </span>
-                  </div>
-                </button>
-
-                <div className="flex flex-wrap items-center justify-center gap-4 text-xs">
-                  <span style={{ color: 'var(--text-secondary)' }}>
-                    الدورات:{' '}
-                    <strong className="tabular-nums" style={{ color: 'var(--text-primary)' }}>
-                      {formatNum(tasbihCycles)}
-                    </strong>
-                  </span>
-                  <span style={{ color: 'var(--text-secondary)' }}>
-                    الإجمالي:{' '}
-                    <strong className="tabular-nums" style={{ color: 'var(--accent)' }}>
-                      {formatNum(tasbihTotal)}
-                    </strong>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTasbihCount(0);
-                      setTasbihCycles(0);
-                    }}
-                    className="tv-focusable inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-medium cursor-pointer"
-                    style={{
-                      backgroundColor: 'var(--bg-surface)',
-                      color: 'var(--text-secondary)',
-                      border: '1px solid var(--border-hairline)',
-                    }}
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    <span>تصفير</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          ) : !currentEntry ? (
-            <div className="my-auto text-center py-12 space-y-2">
-              <Heart
-                className="w-8 h-8 mx-auto opacity-40"
-                style={{ color: 'var(--text-muted)' }}
-              />
-              <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
-                لا توجد أذكار في المفضلة بعد. اضغط على أيقونة القلب لحفظ أي ذكر هنا.
-              </p>
-            </div>
-          ) : (
-            (() => {
-              const { item, categoryTitle } = currentEntry;
-              const remaining = getRemaining(item);
-              const done = remaining === 0;
-              const completedInItem = item.count - remaining;
-              const itemPct = Math.round((completedInItem / item.count) * 100);
-              const isFav = favoriteSet.has(item.id);
-
-              return (
-                <div className="flex-1 flex flex-col justify-between gap-4">
-                  {/* Top Progress Strip for Current Category */}
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="font-bold" style={{ color: 'var(--accent)' }}>
-                        {categoryTitle} · الذكر {formatNum(safeIndex + 1)} من{' '}
-                        {formatNum(activeList.length)}
-                      </span>
+                      <button
+                        type="button"
+                        onClick={(e) => handleCopyDhikr(item.text, e)}
+                        aria-label="نسخ الذكر"
+                        title="نسخ الذكر"
+                        className="tv-focusable p-1.5 rounded-lg cursor-pointer"
+                        style={{
+                          backgroundColor: 'var(--bg-surface)',
+                          color: 'var(--text-secondary)',
+                          border: '1px solid var(--border-hairline)',
+                        }}
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                      </button>
                       <button
                         type="button"
                         onClick={handleResetActiveList}
-                        className="tv-focusable inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-medium cursor-pointer"
+                        className="tv-focusable inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium cursor-pointer"
                         style={{
-                          backgroundColor: 'var(--bg-elevated)',
+                          backgroundColor: 'var(--bg-surface)',
                           color: 'var(--text-secondary)',
                           border: '1px solid var(--border-hairline)',
                         }}
@@ -665,171 +843,122 @@ export const AdhkarModal: React.FC<AdhkarModalProps> = ({
                         <span>إعادة البدء</span>
                       </button>
                     </div>
-                    <div
-                      className="w-full h-1.5 rounded-full overflow-hidden"
-                      style={{ backgroundColor: 'var(--bg-elevated)' }}
-                    >
-                      <div
-                        className="h-full transition-all duration-300"
-                        style={{
-                          width: `${Math.round(((safeIndex + 1) / activeList.length) * 100)}%`,
-                          backgroundColor: 'var(--accent)',
-                        }}
-                      />
-                    </div>
                   </div>
-
-                  {/* Focused Tap-to-Count Single Dhikr Card */}
                   <div
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => handleTapCurrentDhikr(item)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        handleTapCurrentDhikr(item);
-                      }
-                    }}
-                    className="tv-focusable flex-1 flex flex-col justify-between rounded-2xl p-5 sm:p-7 cursor-pointer transition-all select-none"
-                    style={{
-                      backgroundColor: done
-                        ? 'var(--accent-soft)'
-                        : 'var(--bg-elevated)',
-                      border: done
-                        ? '2px solid var(--accent)'
-                        : '1.5px solid var(--border-hairline)',
-                    }}
+                    className="w-full h-1.5 rounded-full overflow-hidden"
+                    style={{ backgroundColor: 'var(--bg-surface)' }}
                   >
-                    <div className="flex items-center justify-between gap-2 mb-3">
-                      <span
-                        className="text-[11px] font-semibold"
-                        style={{ color: 'var(--text-secondary)' }}
-                      >
-                        اضغط على الذكر للعد
-                      </span>
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={(e) => handleToggleFavorite(item.id, e)}
-                          aria-label={isFav ? 'إزالة من المفضلة' : 'إضافة للمفضلة'}
-                          className="tv-focusable p-2 rounded-lg cursor-pointer"
-                          style={{
-                            backgroundColor: isFav
-                              ? 'var(--accent-soft)'
-                              : 'var(--bg-surface)',
-                            color: isFav ? 'var(--accent)' : 'var(--text-secondary)',
-                            border: '1px solid var(--border-hairline)',
-                          }}
-                        >
-                          <Heart className={`w-4 h-4 ${isFav ? 'fill-current' : ''}`} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={(e) => handleCopyDhikr(item.text, e)}
-                          aria-label="نسخ الذكر"
-                          className="tv-focusable p-2 rounded-lg cursor-pointer"
-                          style={{
-                            backgroundColor: 'var(--bg-surface)',
-                            color: 'var(--text-secondary)',
-                            border: '1px solid var(--border-hairline)',
-                          }}
-                        >
-                          <Copy className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
+                    <div
+                      className="h-full transition-all duration-300"
+                      style={{
+                        width: `${Math.round(((safeIndex + 1) / activeList.length) * 100)}%`,
+                        backgroundColor: 'var(--accent)',
+                      }}
+                    />
+                  </div>
+                </div>
+              </div>
 
-                    <div className="my-auto py-2 space-y-4">
-                      <p
-                        className="font-adhkar font-semibold text-center leading-loose"
+              {/* Seamless Full-Page Scrollable Dhikr Area with Visible Side Scrollbar */}
+              <div
+                ref={contentScrollRef}
+                role="button"
+                tabIndex={0}
+                aria-label="نص الذكر - اضغط للعد"
+                onPointerDown={handleContentPointerDown}
+                onClick={(e) => handleContentClick(e, item)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    handleTapCurrentDhikr(item);
+                  }
+                }}
+                className="flex-1 min-h-0 w-full overflow-y-auto overscroll-contain adhkar-scrollbar cursor-pointer select-none focus:outline-none"
+                style={{
+                  backgroundColor: done ? 'var(--accent-soft)' : 'var(--bg-canvas)',
+                  touchAction: 'pan-y',
+                }}
+              >
+                <div className="max-w-4xl mx-auto w-full min-h-full px-5 sm:px-10 md:px-14 py-6 sm:py-10 flex flex-col">
+                  <div className="my-auto space-y-6">
+                    <p
+                      className="font-adhkar font-semibold text-center leading-loose break-words"
+                      style={{
+                        fontSize: `${dhikrFontSize}px`,
+                        lineHeight: 2.0,
+                        color: 'var(--text-primary)',
+                      }}
+                    >
+                      {item.text.split(AYAH_TOKEN_RE).map((part, idx) => {
+                        const match = part.match(/^\[\[ayah:(\d+)\]\]$/);
+                        if (match) {
+                          return (
+                            <DhikrAyahBadge
+                              key={`ayah-${idx}-${match[1]}`}
+                              label={formatNum(Number(match[1]))}
+                            />
+                          );
+                        }
+                        return (
+                          <React.Fragment key={`txt-${idx}`}>
+                            {sanitizeDhikrSegment(part)}
+                          </React.Fragment>
+                        );
+                      })}
+                    </p>
+
+                    {(item.fadl || item.source) && (
+                      <div
+                        className="rounded-xl px-5 py-3 text-xs sm:text-sm text-center space-y-1 max-w-2xl mx-auto"
                         style={{
-                          fontSize: `${dhikrFontSize}px`,
-                          lineHeight: 1.95,
-                          color: 'var(--text-primary)',
+                          backgroundColor: 'var(--bg-surface)',
+                          color: 'var(--text-secondary)',
+                          border: '1px solid var(--border-hairline)',
                         }}
                       >
-                        {item.text.split(AYAH_TOKEN_RE).map((part, idx) => {
-                          const match = part.match(/^\[\[ayah:(\d+)\]\]$/);
-                          if (match) {
-                            return (
-                              <DhikrAyahBadge
-                                key={`ayah-${idx}-${match[1]}`}
-                                label={formatNum(Number(match[1]))}
-                              />
-                            );
-                          }
-                          return (
-                            <React.Fragment key={`txt-${idx}`}>
-                              {sanitizeDhikrSegment(part)}
-                            </React.Fragment>
-                          );
-                        })}
-                      </p>
-
-                      {(item.fadl || item.source) && (
-                        <div
-                          className="rounded-xl px-4 py-2.5 text-xs text-center space-y-1 max-w-xl mx-auto"
-                          style={{
-                            backgroundColor: 'var(--bg-surface)',
-                            color: 'var(--text-secondary)',
-                            border: '1px solid var(--border-hairline)',
-                          }}
-                        >
-                          {item.fadl && <p>{item.fadl}</p>}
-                          {item.source && (
-                            <p className="text-[11px] font-semibold" style={{ color: 'var(--accent)' }}>
-                              {item.source}
-                            </p>
-                          )}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Prominent Tap-Counter Pill/Bar */}
-                    <div className="pt-4 space-y-2.5">
-                      <div
-                        className="w-full h-1.5 rounded-full overflow-hidden"
-                        style={{ backgroundColor: 'var(--bg-surface)' }}
-                      >
-                        <div
-                          className="h-full transition-all duration-150"
-                          style={{
-                            width: `${itemPct}%`,
-                            backgroundColor: 'var(--accent)',
-                          }}
-                        />
+                        {item.fadl && <p className="leading-relaxed">{item.fadl}</p>}
+                        {item.source && (
+                          <p
+                            className="text-xs font-semibold"
+                            style={{ color: 'var(--accent)' }}
+                          >
+                            {item.source}
+                          </p>
+                        )}
                       </div>
+                    )}
+                  </div>
+                </div>
+              </div>
 
-                      <div className="flex items-center justify-center">
-                        <span
-                          className="inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl text-sm font-bold tabular-nums shadow-sm"
-                          style={{
-                            backgroundColor: 'var(--accent)',
-                            color: 'var(--accent-fg)',
-                          }}
-                        >
-                          {done ? (
-                            <>
-                              <Check className="w-4 h-4" />
-                              <span>تم بحمد الله ({formatNum(item.count)})</span>
-                            </>
-                          ) : (
-                            <span>
-                              المتبقي {formatNum(remaining)} / {formatNum(item.count)}
-                            </span>
-                          )}
-                        </span>
-                      </div>
-                    </div>
+              {/* Pinned Bottom Counter & Navigation Bar */}
+              <footer
+                className="shrink-0 w-full px-4 sm:px-6 md:px-8 pt-2.5 pb-4"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderTop: '1px solid var(--border-hairline)',
+                }}
+              >
+                <div className="max-w-4xl mx-auto space-y-2.5">
+                  <div
+                    className="w-full h-1.5 rounded-full overflow-hidden"
+                    style={{ backgroundColor: 'var(--bg-elevated)' }}
+                  >
+                    <div
+                      className="h-full transition-all duration-150"
+                      style={{
+                        width: `${itemPct}%`,
+                        backgroundColor: 'var(--accent)',
+                      }}
+                    />
                   </div>
 
-                  {/* Prev / Next Navigation Footer */}
-                  <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center justify-between gap-2 sm:gap-4">
                     <button
                       type="button"
                       disabled={safeIndex === 0}
                       onClick={() => setCurrentIndex((idx) => Math.max(0, idx - 1))}
-                      className="tv-focusable inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-40"
+                      className="tv-focusable inline-flex items-center gap-1.5 px-3 sm:px-4 py-2.5 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-40 shrink-0"
                       style={{
                         backgroundColor: 'var(--bg-elevated)',
                         color: 'var(--text-primary)',
@@ -837,41 +966,55 @@ export const AdhkarModal: React.FC<AdhkarModalProps> = ({
                       }}
                     >
                       <ChevronRight className="w-4 h-4" />
-                      <span>الذكر السابق</span>
+                      <span className="hidden sm:inline">الذكر السابق</span>
+                      <span className="sm:hidden">السابق</span>
                     </button>
 
-                    <span
-                      className="text-xs font-semibold tabular-nums"
-                      style={{ color: 'var(--text-secondary)' }}
+                    <button
+                      type="button"
+                      onClick={() => handleTapCurrentDhikr(item)}
+                      className="tv-focusable flex-1 max-w-xs inline-flex items-center justify-center gap-2 px-4 sm:px-6 py-2.5 rounded-xl text-sm font-bold tabular-nums shadow-sm cursor-pointer select-none"
+                      style={{
+                        backgroundColor: 'var(--accent)',
+                        color: 'var(--accent-fg)',
+                      }}
                     >
-                      {formatNum(safeIndex + 1)} / {formatNum(activeList.length)}
-                    </span>
+                      {done ? (
+                        <>
+                          <Check className="w-4 h-4 shrink-0" />
+                          <span>تم ({formatNum(item.count)})</span>
+                        </>
+                      ) : (
+                        <span>
+                          اضغط للعد · {formatNum(remaining)} / {formatNum(item.count)}
+                        </span>
+                      )}
+                    </button>
 
                     <button
                       type="button"
                       disabled={safeIndex >= activeList.length - 1}
-                      onClick={() =>
-                        setCurrentIndex((idx) =>
-                          Math.min(activeList.length - 1, idx + 1)
-                        )
-                      }
-                      className="tv-focusable inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-40"
+                      onClick={advanceToNextDhikr}
+                      className="tv-focusable inline-flex items-center gap-1.5 px-3 sm:px-4 py-2.5 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-40 shrink-0"
                       style={{
                         backgroundColor: 'var(--bg-elevated)',
                         color: 'var(--text-primary)',
                         border: '1px solid var(--border-hairline)',
                       }}
                     >
-                      <span>الذكر التالي</span>
+                      <span className="hidden sm:inline">الذكر التالي</span>
+                      <span className="sm:hidden">التالي</span>
                       <ChevronLeft className="w-4 h-4" />
                     </button>
                   </div>
                 </div>
-              );
-            })()
-          )}
-        </div>
-      </div>
+              </footer>
+            </>
+          );
+        })()
+      )}
     </div>
   );
+
+  return createPortal(pageContent, document.body);
 };

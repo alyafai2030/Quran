@@ -217,6 +217,7 @@ export default function App() {
   const [selectedAyah, setSelectedAyah] = useState<AyahItem | null>(null);
   const [tafsirOpen, setTafsirOpen] = useState<boolean>(false);
   const [autoScroll, setAutoScroll] = useState<boolean>(false);
+  const [autoScrollPausedByTap, setAutoScrollPausedByTap] = useState<boolean>(false);
   const [screenOptionsOpen, setScreenOptionsOpen] = useState<boolean>(false);
   const [pendingTargetAyah, setPendingTargetAyah] = useState<{
     globalNumber: number;
@@ -493,6 +494,8 @@ export default function App() {
   const scrollSpeedRef = useRef<ScrollSpeed>(scrollSpeed);
   const loadingPageRef = useRef<boolean>(loadingPage);
   const autoScrollRef = useRef<boolean>(autoScroll);
+  const autoScrollPausedByTapRef = useRef<boolean>(autoScrollPausedByTap);
+  const anyFullOverlayOpenRef = useRef<boolean>(false);
 
   useEffect(() => {
     loadedPagesRef.current = loadedPages;
@@ -517,6 +520,44 @@ export default function App() {
   useEffect(() => {
     autoScrollRef.current = autoScroll;
   }, [autoScroll]);
+
+  useEffect(() => {
+    autoScrollPausedByTapRef.current = autoScrollPausedByTap;
+  }, [autoScrollPausedByTap]);
+
+  useEffect(() => {
+    const anyOverlay =
+      adhkarOpen ||
+      navOpen ||
+      searchOpen ||
+      appearanceOpen ||
+      bookmarksOpen ||
+      voiceOpen ||
+      installOpen ||
+      accountOpen ||
+      tafsirOpen;
+    anyFullOverlayOpenRef.current = anyOverlay;
+    if (anyOverlay) {
+      if (autoScrollRef.current) {
+        autoScrollRef.current = false;
+        setAutoScroll(false);
+      }
+      if (autoScrollPausedByTapRef.current) {
+        autoScrollPausedByTapRef.current = false;
+        setAutoScrollPausedByTap(false);
+      }
+    }
+  }, [
+    adhkarOpen,
+    navOpen,
+    searchOpen,
+    appearanceOpen,
+    bookmarksOpen,
+    voiceOpen,
+    installOpen,
+    accountOpen,
+    tafsirOpen,
+  ]);
 
   // Append next page(s) below when scrolling down or preloading
   const appendNextStreamPage = useCallback(async () => {
@@ -673,6 +714,7 @@ export default function App() {
     };
 
     const onWheel = (e: WheelEvent) => {
+      if (anyFullOverlayOpenRef.current) return;
       if (e.deltaY < -35 && window.scrollY <= 4) {
         prependPrevStreamPage();
       }
@@ -689,6 +731,7 @@ export default function App() {
   // Mouse drag-to-scroll & touch top-pull support (for "سحب الشاشة الى الاسفل")
   useEffect(() => {
     const onPointerDown = (e: PointerEvent) => {
+      if (anyFullOverlayOpenRef.current) return;
       if (e.pointerType !== 'mouse' || e.button !== 0) return;
       const target = e.target as HTMLElement | null;
       if (
@@ -707,6 +750,7 @@ export default function App() {
     };
 
     const onPointerMove = (e: PointerEvent) => {
+      if (anyFullOverlayOpenRef.current) return;
       const st = dragStateRef.current;
       if (!st.active) return;
       const totalDy = e.clientY - st.startY;
@@ -737,12 +781,28 @@ export default function App() {
     };
 
     let touchStartY = 0;
+    let touchActive = false;
     const onTouchStart = (e: TouchEvent) => {
+      if (anyFullOverlayOpenRef.current) {
+        touchActive = false;
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[role="dialog"]')) {
+        touchActive = false;
+        return;
+      }
       if (e.touches.length === 1) {
+        touchActive = true;
         touchStartY = e.touches[0].clientY;
       }
     };
     const onTouchEnd = (e: TouchEvent) => {
+      if (!touchActive || anyFullOverlayOpenRef.current) {
+        touchActive = false;
+        return;
+      }
+      touchActive = false;
       if (e.changedTouches.length === 1) {
         const dy = e.changedTouches[0].clientY - touchStartY;
         if (dy > 70 && window.scrollY <= 4) {
@@ -1391,10 +1451,23 @@ export default function App() {
     [handleSetColoredBookmark, bookmarkColor, bookmarkShape]
   );
 
+  const resumeAutoScrollFromTap = useCallback(() => {
+    autoScrollPausedByTapRef.current = false;
+    setAutoScrollPausedByTap(false);
+    setAyahSaveMenu(null);
+    autoScrollRef.current = true;
+    setAutoScroll(true);
+    showToast('تم استئناف التمرير التلقائي');
+  }, [showToast]);
+
   // Open the compact Fasilah / quick actions sheet near click coordinates
   const openCompactMenuAt = useCallback(
     (ayah: AyahItem, clientX: number, clientY: number, autoSaveOnNumber = false) => {
       if (autoScrollRef.current || suppressNextClickRef.current) return;
+      if (autoScrollPausedByTapRef.current) {
+        resumeAutoScrollFromTap();
+        return;
+      }
 
       setSelectedAyah(ayah);
       if (autoSaveOnNumber && !bookmarkedByAyah.has(ayah.number)) {
@@ -1417,7 +1490,13 @@ export default function App() {
 
       setAyahSaveMenu({ ayah, top, left });
     },
-    [bookmarkedByAyah, handleSetColoredBookmark, bookmarkColor, bookmarkShape]
+    [
+      resumeAutoScrollFromTap,
+      bookmarkedByAyah,
+      handleSetColoredBookmark,
+      bookmarkColor,
+      bookmarkShape,
+    ]
   );
 
   const handleResumeStoppingPoint = useCallback(() => {
@@ -1996,6 +2075,8 @@ export default function App() {
         if (remaining <= 2 && lastLoadedPage >= 605 && !loadingStreamNextRef.current) {
           stopped = true;
           autoScrollRef.current = false;
+          autoScrollPausedByTapRef.current = false;
+          setAutoScrollPausedByTap(false);
           setAutoScroll(false);
           showToast('تم الوصول إلى نهاية المصحف الشريف');
           return;
@@ -2007,14 +2088,16 @@ export default function App() {
 
     rafId = window.requestAnimationFrame(tick);
 
-    // First tap while auto-scrolling ONLY stops auto-scroll; compact menu only opens on next tap
+    // First tap while auto-scrolling pauses it; next tap on the screen resumes auto-scrolling
     const handleScreenTapStop = (e: PointerEvent) => {
       const target = e.target as HTMLElement | null;
-      if (target?.closest('[data-autoscroll-control="true"]')) {
+      if (target?.closest('[data-autoscroll-control="true"], [role="dialog"]')) {
         return;
       }
       stopped = true;
       autoScrollRef.current = false;
+      autoScrollPausedByTapRef.current = true;
+      setAutoScrollPausedByTap(true);
       e.preventDefault();
       e.stopPropagation();
 
@@ -2067,7 +2150,7 @@ export default function App() {
       if (nearest) {
         setSelectedAyah(nearest);
       }
-      showToast('تم إيقاف التمرير التلقائي');
+      showToast('تم إيقاف التمرير التلقائي — اضغط مرة أخرى للاستئناف');
 
       if (anchorEl && prevTop !== null) {
         window.requestAnimationFrame(() => {
@@ -2099,7 +2182,7 @@ export default function App() {
     showToast,
   ]);
 
-  // Tapping ANY place on the screen opens the small compact menu (Image 2)
+  // Tapping the screen resumes auto-scroll if paused by tap, otherwise opens the compact menu
   const handleScreenAreaClick = useCallback(
     (e: React.MouseEvent<HTMLElement>) => {
       if (autoScroll || autoScrollRef.current || suppressNextClickRef.current) return;
@@ -2111,6 +2194,11 @@ export default function App() {
           'button, a, select, input, textarea, [data-screen-ui="true"], [data-ayah-save-menu="true"], [role="dialog"]'
         )
       ) {
+        return;
+      }
+
+      if (autoScrollPausedByTapRef.current) {
+        resumeAutoScrollFromTap();
         return;
       }
 
@@ -2127,7 +2215,13 @@ export default function App() {
         setScreenOptionsOpen(true);
       }
     },
-    [autoScroll, ayahSaveMenu, findNearestAyahForPoint, openCompactMenuAt]
+    [
+      autoScroll,
+      ayahSaveMenu,
+      findNearestAyahForPoint,
+      openCompactMenuAt,
+      resumeAutoScrollFromTap,
+    ]
   );
 
   // Close small menu on click inside header/modal or Escape
@@ -2181,14 +2275,36 @@ export default function App() {
         else if (appearanceOpen) setAppearanceOpen(false);
         else if (bookmarksOpen) setBookmarksOpen(false);
         else if (tafsirOpen) setTafsirOpen(false);
-        else if (autoScroll) setAutoScroll(false);
+        else if (autoScroll) {
+          autoScrollPausedByTapRef.current = false;
+          setAutoScrollPausedByTap(false);
+          setAutoScroll(false);
+        } else if (autoScrollPausedByTap) {
+          autoScrollPausedByTapRef.current = false;
+          setAutoScrollPausedByTap(false);
+          showToast('تم إنهاء وضع التمرير التلقائي');
+        }
         return;
       }
 
       if (autoScroll && !isInput && (e.key === ' ' || e.key === 'Enter')) {
         e.preventDefault();
+        autoScrollPausedByTapRef.current = true;
+        setAutoScrollPausedByTap(true);
         setAutoScroll(false);
-        showToast('تم إيقاف التمرير التلقائي');
+        showToast('تم إيقاف التمرير التلقائي — اضغط مرة أخرى للاستئناف');
+        return;
+      }
+
+      if (
+        autoScrollPausedByTap &&
+        !anyModalOpen &&
+        !tafsirOpen &&
+        !isInput &&
+        (e.key === ' ' || e.key === 'Enter')
+      ) {
+        e.preventDefault();
+        resumeAutoScrollFromTap();
         return;
       }
 
@@ -2259,6 +2375,8 @@ export default function App() {
     accountOpen,
     tafsirOpen,
     autoScroll,
+    autoScrollPausedByTap,
+    resumeAutoScrollFromTap,
     ayahSaveMenu,
     screenOptionsOpen,
     handleNextPage,
@@ -2353,9 +2471,13 @@ export default function App() {
           }
           break;
         case 'autoscroll_start':
+          autoScrollPausedByTapRef.current = false;
+          setAutoScrollPausedByTap(false);
           setAutoScroll(true);
           break;
         case 'autoscroll_stop':
+          autoScrollPausedByTapRef.current = false;
+          setAutoScrollPausedByTap(false);
           setAutoScroll(false);
           break;
         case 'bookmark_save': {
@@ -2426,34 +2548,71 @@ export default function App() {
       <div className="min-h-screen flex flex-col select-none md:select-text" onClick={handleScreenAreaClick}>
         {/* Subtle Corner Account / Cloud Sync Trigger (Always accessible on Phone & TV) */}
         {!autoScroll && (
-          <button
-            type="button"
-            data-screen-ui="true"
-            onClick={(e) => {
-              e.stopPropagation();
-              setAyahSaveMenu(null);
-              setAccountOpen(true);
-            }}
-            aria-label="حساب المشترك والمزامنة"
-            className="tv-focusable fixed top-3 left-3 z-30 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] font-semibold shadow-sm backdrop-blur-md cursor-pointer transition-opacity opacity-85 hover:opacity-100"
-            style={{
-              backgroundColor: authUser ? 'var(--accent-soft)' : 'var(--bg-surface)',
-              color: authUser ? 'var(--accent)' : 'var(--text-primary)',
-              border: authUser
-                ? '1px solid var(--accent)'
-                : '1px solid var(--border-hairline)',
-            }}
-          >
-            <Cloud className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
-            <span className="hidden sm:inline">
-              {authUser
-                ? syncStatus === 'error'
-                  ? 'حسابي (تعذر المزامنة)'
-                  : 'حسابي · متصل'
-                : 'تسجيل الدخول للمزامنة'}
-            </span>
-            <span className="sm:hidden">{authUser ? 'حسابي' : 'الحساب'}</span>
-          </button>
+          <div className="fixed top-3 left-3 z-30 flex items-center gap-1.5" data-screen-ui="true">
+            <button
+              type="button"
+              data-screen-ui="true"
+              onClick={(e) => {
+                e.stopPropagation();
+                autoScrollPausedByTapRef.current = false;
+                setAutoScrollPausedByTap(false);
+                setAyahSaveMenu(null);
+                setAccountOpen(true);
+              }}
+              aria-label="حساب المشترك والمزامنة"
+              className="tv-focusable inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] font-semibold shadow-sm backdrop-blur-md cursor-pointer transition-opacity opacity-85 hover:opacity-100"
+              style={{
+                backgroundColor: authUser ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                color: authUser ? 'var(--accent)' : 'var(--text-primary)',
+                border: authUser
+                  ? '1px solid var(--accent)'
+                  : '1px solid var(--border-hairline)',
+              }}
+            >
+              <Cloud className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
+              <span className="hidden sm:inline">
+                {authUser
+                  ? syncStatus === 'error'
+                    ? 'حسابي (تعذر المزامنة)'
+                    : 'حسابي · متصل'
+                  : 'تسجيل الدخول للمزامنة'}
+              </span>
+              <span className="sm:hidden">{authUser ? 'حسابي' : 'الحساب'}</span>
+            </button>
+
+            {autoScrollPausedByTap && (
+              <button
+                type="button"
+                data-screen-ui="true"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  autoScrollPausedByTapRef.current = false;
+                  setAutoScrollPausedByTap(false);
+                  const targetAyah =
+                    selectedAyah ||
+                    visibleAyahs.find((a) => a.page === currentPageRef.current) ||
+                    visibleAyahs[0];
+                  if (targetAyah) {
+                    setAyahSaveMenu({
+                      ayah: targetAyah,
+                      top: Math.max(12, Math.min(window.innerHeight - 452, 60)),
+                      left: Math.max(12, Math.min(window.innerWidth - 328, window.innerWidth / 2 - 158)),
+                    });
+                  }
+                }}
+                aria-label="إنهاء التمرير التلقائي وفتح القائمة"
+                className="tv-focusable inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-semibold shadow-sm backdrop-blur-md cursor-pointer transition-opacity opacity-90 hover:opacity-100"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  color: 'var(--text-primary)',
+                  border: '1px solid var(--accent)',
+                }}
+              >
+                <Settings className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
+                <span>القائمة</span>
+              </button>
+            )}
+          </div>
         )}
 
         {/* Main Reading Canvas */}
@@ -2639,7 +2798,11 @@ export default function App() {
           isAudioPlaying={isAudioPlaying}
           isFullscreen={isFullscreen}
           isInstalled={isInstalled}
-          onToggleAutoScroll={() => setAutoScroll((a) => !a)}
+          onToggleAutoScroll={() => {
+            autoScrollPausedByTapRef.current = false;
+            setAutoScrollPausedByTap(false);
+            setAutoScroll((a) => !a);
+          }}
           onChangeScrollSpeed={setScrollSpeed}
           onChangeFontSize={(delta) =>
             setFontSize((f) => Math.max(18, Math.min(40, f + delta)))
@@ -2972,6 +3135,8 @@ export default function App() {
                   type="button"
                   onClick={() => {
                     setAyahSaveMenu(null);
+                    autoScrollPausedByTapRef.current = false;
+                    setAutoScrollPausedByTap(false);
                     setAutoScroll(true);
                   }}
                   className="tv-focusable flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-[11px] font-medium cursor-pointer"
@@ -3076,7 +3241,7 @@ export default function App() {
           <div
             role="status"
             aria-live="polite"
-            className="fixed top-5 left-1/2 -translate-x-1/2 z-50 px-5 py-2.5 rounded-xl text-sm font-medium shadow-xl"
+            className="fixed top-5 left-1/2 -translate-x-1/2 z-[150] px-5 py-2.5 rounded-xl text-sm font-medium shadow-xl pointer-events-none"
             style={{
               backgroundColor: 'var(--accent)',
               color: 'var(--accent-fg)',
@@ -3118,7 +3283,11 @@ export default function App() {
           spreadMode={spreadMode}
           onChangeSpreadMode={setSpreadMode}
           autoScroll={autoScroll}
-          onToggleAutoScroll={() => setAutoScroll((a) => !a)}
+          onToggleAutoScroll={() => {
+            autoScrollPausedByTapRef.current = false;
+            setAutoScrollPausedByTap(false);
+            setAutoScroll((a) => !a);
+          }}
           scrollSpeed={scrollSpeed}
           onChangeScrollSpeed={setScrollSpeed}
           reciterId={reciterId}

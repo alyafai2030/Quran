@@ -190,6 +190,31 @@ body {
   background: var(--text-muted);
 }
 
+/* Visible comfortable side scrollbar for full-screen Adhkar page */
+.adhkar-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: var(--accent) var(--bg-surface);
+}
+
+.adhkar-scrollbar::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+
+.adhkar-scrollbar::-webkit-scrollbar-track {
+  background: var(--bg-surface);
+}
+
+.adhkar-scrollbar::-webkit-scrollbar-thumb {
+  background: var(--accent);
+  border-radius: 9999px;
+  border: 2px solid var(--bg-surface);
+}
+
+.adhkar-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: var(--text-primary);
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     animation-duration: 0.01ms !important;
