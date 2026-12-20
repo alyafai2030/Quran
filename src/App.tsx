@@ -3241,8 +3241,9 @@ export default function App() {
           <div
             role="status"
             aria-live="polite"
-            className="fixed top-5 left-1/2 -translate-x-1/2 z-[150] px-5 py-2.5 rounded-xl text-sm font-medium shadow-xl pointer-events-none"
+            className="fixed left-1/2 -translate-x-1/2 z-[150] px-5 py-2.5 rounded-xl text-sm font-medium shadow-xl pointer-events-none"
             style={{
+              top: 'calc(env(safe-area-inset-top, 0px) + 16px)',
               backgroundColor: 'var(--accent)',
               color: 'var(--accent-fg)',
             }}

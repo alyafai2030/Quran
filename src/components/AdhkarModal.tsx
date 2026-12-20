@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  ArrowRight,
   Bell,
-  BookHeart,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -11,6 +11,9 @@ import {
   Minus,
   Plus,
   RotateCcw,
+  Vibrate,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import {
@@ -22,6 +25,59 @@ import {
 import { useNumeralFormat } from '../context/NumeralContext';
 
 type ViewMode = 'adhkar' | 'tasbih' | 'favorites';
+
+type AdhkarAlertTone =
+  | 'note'
+  | 'vibrate'
+  | 'chime'
+  | 'triad'
+  | 'droplet'
+  | 'wood'
+  | 'silent';
+
+interface AlertToneOption {
+  id: AdhkarAlertTone;
+  label: string;
+  subtitle: string;
+}
+
+const ALERT_TONE_OPTIONS: AlertToneOption[] = [
+  {
+    id: 'note',
+    label: 'ملاحظة (افتراضي آيفون)',
+    subtitle: 'نغمة تنبيه الملاحظات الصافية والهادئة',
+  },
+  {
+    id: 'vibrate',
+    label: 'اهتزاز فقط (بدون صوت)',
+    subtitle: 'يهتز الجوال بصمت عند الانتقال للذكر التالي',
+  },
+  {
+    id: 'chime',
+    label: 'رنين ناعم',
+    subtitle: 'نغمتان هادئتان متتاليتان',
+  },
+  {
+    id: 'triad',
+    label: 'تأمل هادئ',
+    subtitle: 'ثلاث نغمات صاعدة لطيفة',
+  },
+  {
+    id: 'droplet',
+    label: 'قطرة ماء',
+    subtitle: 'صوت قطرة ناعمة وخفيفة',
+  },
+  {
+    id: 'wood',
+    label: 'نقرة خشبية',
+    subtitle: 'صوت يشبه حبات السبحة',
+  },
+  {
+    id: 'silent',
+    label: 'صامت',
+    subtitle: 'بدون صوت أو اهتزاز',
+  },
+];
 
 interface AdhkarModalProps {
   open: boolean;
@@ -35,6 +91,8 @@ const ADHKAR_STORAGE = {
   favorites: 'alnoor_adhkar_favorites_v1',
   tasbihTotal: 'alnoor_tasbih_total_v1',
   fontSize: 'alnoor_adhkar_font_size_v1',
+  alertTone: 'alnoor_adhkar_alert_tone_v1',
+  vibrateWithTone: 'alnoor_adhkar_vibrate_with_tone_v1',
 };
 
 function readJsonStorage<T>(key: string, fallback: T): T {
@@ -122,7 +180,7 @@ const DhikrAyahBadge: React.FC<{ label: string }> = ({ label }) => {
   );
 };
 
-// Shared AudioContext for synthesizing a soft haptic vibration buzz alert
+// Shared AudioContext for clean low-latency transition chimes
 let sharedAudioCtx: AudioContext | null = null;
 
 function getAudioContext(): AudioContext | null {
@@ -140,55 +198,104 @@ function getAudioContext(): AudioContext | null {
   return sharedAudioCtx;
 }
 
-function playTransitionVibrationAlert(): void {
-  // 1. Hardware haptic vibration on supported phones/tablets
+function triggerDeviceVibration(pattern: number | number[]): void {
   try {
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-      navigator.vibrate([55, 45, 75]);
+      navigator.vibrate(pattern);
     }
   } catch {
     // ignore unsupported vibration API
   }
+}
 
-  // 2. Audible vibration buzz cue (works on phones, iOS, desktop, and Smart TVs)
+function playBellPartial(
+  ctx: AudioContext,
+  freq: number,
+  startTime: number,
+  duration: number,
+  peakGain: number,
+  type: OscillatorType = 'sine'
+): void {
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, startTime);
+
+  gain.gain.setValueAtTime(0.0001, startTime);
+  gain.gain.linearRampToValueAtTime(peakGain, startTime + 0.008);
+  gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(startTime);
+  osc.stop(startTime + duration + 0.02);
+}
+
+function playTransitionAlert(tone: AdhkarAlertTone, vibrateWithTone: boolean): void {
+  if (tone === 'silent') return;
+
+  // Vibration-only mode: shake phone SILENTLY with zero sound
+  if (tone === 'vibrate') {
+    triggerDeviceVibration([65, 45, 90]);
+    return;
+  }
+
+  // Optional subtle haptic pulse paired with sound tones
+  if (vibrateWithTone) {
+    triggerDeviceVibration(35);
+  }
+
   try {
     const ctx = getAudioContext();
     if (!ctx) return;
-
     const now = ctx.currentTime;
-    const pulses = [
-      { start: 0, duration: 0.085, freqStart: 135, freqEnd: 105, peak: 0.16 },
-      { start: 0.125, duration: 0.105, freqStart: 145, freqEnd: 112, peak: 0.19 },
-    ];
 
-    for (const p of pulses) {
+    if (tone === 'note') {
+      // Classic iPhone "Note (Default)" inspired crisp warm bell-chime ping
+      playBellPartial(ctx, 1174.66, now, 0.52, 0.2, 'sine'); // D6 fundamental
+      playBellPartial(ctx, 2349.32, now, 0.28, 0.065, 'sine'); // D7 glass shimmer
+      playBellPartial(ctx, 3520.0, now, 0.14, 0.025, 'sine'); // A7 soft sparkle
+      playBellPartial(ctx, 587.33, now, 0.42, 0.055, 'sine'); // D5 warm body
+    } else if (tone === 'chime') {
+      // Soft two-note ascending chime (E5 -> B5)
+      playBellPartial(ctx, 659.25, now, 0.36, 0.16, 'sine');
+      playBellPartial(ctx, 1318.51, now, 0.2, 0.04, 'sine');
+      playBellPartial(ctx, 987.77, now + 0.11, 0.48, 0.16, 'sine');
+      playBellPartial(ctx, 1975.53, now + 0.11, 0.24, 0.045, 'sine');
+    } else if (tone === 'triad') {
+      // Gentle ascending harmonic triad (C5 -> E5 -> G5)
+      playBellPartial(ctx, 523.25, now, 0.34, 0.14, 'sine');
+      playBellPartial(ctx, 659.25, now + 0.095, 0.36, 0.14, 'sine');
+      playBellPartial(ctx, 783.99, now + 0.19, 0.52, 0.15, 'sine');
+      playBellPartial(ctx, 1567.98, now + 0.19, 0.24, 0.035, 'sine');
+    } else if (tone === 'droplet') {
+      // Calm water droplet rising sine plink
       const osc = ctx.createOscillator();
-      const lfo = ctx.createOscillator();
-      const lfoGain = ctx.createGain();
-      const masterGain = ctx.createGain();
-
-      // Low buzz base wave modulated slightly to resemble a phone vibration pulse
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(420, now);
+      osc.frequency.exponentialRampToValueAtTime(980, now + 0.09);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.18, now + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.2);
+    } else if (tone === 'wood') {
+      // Subtle tasbih-bead woody click
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
       osc.type = 'triangle';
-      osc.frequency.setValueAtTime(p.freqStart, now + p.start);
-      osc.frequency.exponentialRampToValueAtTime(p.freqEnd, now + p.start + p.duration);
-
-      lfo.type = 'sine';
-      lfo.frequency.setValueAtTime(42, now + p.start);
-      lfoGain.gain.setValueAtTime(22, now + p.start);
-      lfo.connect(lfoGain);
-      lfoGain.connect(osc.frequency);
-
-      masterGain.gain.setValueAtTime(0.0001, now + p.start);
-      masterGain.gain.linearRampToValueAtTime(p.peak, now + p.start + 0.015);
-      masterGain.gain.exponentialRampToValueAtTime(0.0001, now + p.start + p.duration);
-
-      osc.connect(masterGain);
-      masterGain.connect(ctx.destination);
-
-      osc.start(now + p.start);
-      lfo.start(now + p.start);
-      osc.stop(now + p.start + p.duration + 0.01);
-      lfo.stop(now + p.start + p.duration + 0.01);
+      osc.frequency.setValueAtTime(340, now);
+      osc.frequency.exponentialRampToValueAtTime(165, now + 0.055);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.22, now + 0.004);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.075);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.09);
     }
   } catch {
     // ignore Web Audio autoplay restrictions or errors
@@ -207,11 +314,12 @@ export const AdhkarModal: React.FC<AdhkarModalProps> = ({
   const [viewMode, setViewMode] = useState<ViewMode>('adhkar');
   const [activeCategoryId, setActiveCategoryId] = useState<string>(ADHKAR_CATEGORIES[0].id);
   const [currentIndex, setCurrentIndex] = useState<number>(0);
+  const [soundSheetOpen, setSoundSheetOpen] = useState<boolean>(false);
 
   // Remaining count per dhikr id for current session
   const [remainingMap, setRemainingMap] = useState<Record<string, number>>({});
 
-  // Favorites & font size persisted
+  // Favorites, font size & transition alert preferences persisted
   const [favoriteIds, setFavoriteIds] = useState<string[]>(() =>
     readJsonStorage<string[]>(ADHKAR_STORAGE.favorites, [])
   );
@@ -219,6 +327,15 @@ export const AdhkarModal: React.FC<AdhkarModalProps> = ({
     const saved = readJsonStorage<number>(ADHKAR_STORAGE.fontSize, 26);
     return Math.max(16, Math.min(46, Number(saved) || 26));
   });
+  const [alertTone, setAlertTone] = useState<AdhkarAlertTone>(() => {
+    const saved = readJsonStorage<string>(ADHKAR_STORAGE.alertTone, 'note');
+    return ALERT_TONE_OPTIONS.some((o) => o.id === saved)
+      ? (saved as AdhkarAlertTone)
+      : 'note';
+  });
+  const [vibrateWithTone, setVibrateWithTone] = useState<boolean>(() =>
+    readJsonStorage<boolean>(ADHKAR_STORAGE.vibrateWithTone, true)
+  );
 
   // Electronic Tasbih State
   const [selectedTasbihId, setSelectedTasbihId] = useState<string>(TASBIH_PHRASES[0].id);
@@ -240,6 +357,14 @@ export const AdhkarModal: React.FC<AdhkarModalProps> = ({
   useEffect(() => {
     writeJsonStorage(ADHKAR_STORAGE.fontSize, dhikrFontSize);
   }, [dhikrFontSize]);
+
+  useEffect(() => {
+    writeJsonStorage(ADHKAR_STORAGE.alertTone, alertTone);
+  }, [alertTone]);
+
+  useEffect(() => {
+    writeJsonStorage(ADHKAR_STORAGE.vibrateWithTone, vibrateWithTone);
+  }, [vibrateWithTone]);
 
   useEffect(() => {
     writeJsonStorage(ADHKAR_STORAGE.tasbihTotal, tasbihTotal);
@@ -279,6 +404,10 @@ export const AdhkarModal: React.FC<AdhkarModalProps> = ({
       contentScrollRef.current.scrollTop = 0;
     }
   }, [open, currentIndex, activeCategoryId, viewMode]);
+
+  useEffect(() => {
+    if (!open) setSoundSheetOpen(false);
+  }, [open]);
 
   const activeCategory: AdhkarCategory = useMemo(
     () =>
@@ -321,12 +450,12 @@ export const AdhkarModal: React.FC<AdhkarModalProps> = ({
     }
     setCurrentIndex((idx) => {
       if (idx + 1 < activeList.length) {
-        playTransitionVibrationAlert();
+        playTransitionAlert(alertTone, vibrateWithTone);
         return idx + 1;
       }
       return idx;
     });
-  }, [activeList.length]);
+  }, [activeList.length, alertTone, vibrateWithTone]);
 
   if (!open || typeof document === 'undefined') return null;
 
@@ -344,8 +473,10 @@ export const AdhkarModal: React.FC<AdhkarModalProps> = ({
   };
 
   const handleTapCurrentDhikr = (item: DhikrItem) => {
-    // Prime AudioContext directly inside the user gesture for reliable sound playback
-    getAudioContext();
+    // Prime AudioContext inside user gesture when using sound alerts
+    if (alertTone !== 'vibrate' && alertTone !== 'silent') {
+      getAudioContext();
+    }
 
     const current = getRemaining(item);
     if (current <= 0) {
@@ -367,7 +498,7 @@ export const AdhkarModal: React.FC<AdhkarModalProps> = ({
           advanceToNextDhikr();
         }, 220);
       } else {
-        playTransitionVibrationAlert();
+        playTransitionAlert(alertTone, vibrateWithTone);
         onShowToast('تم إتمام أذكار هذا القسم بحمد الله');
       }
     }
@@ -381,7 +512,6 @@ export const AdhkarModal: React.FC<AdhkarModalProps> = ({
     const target = e.target as HTMLElement | null;
     if (target?.closest('button, a')) return;
 
-    // Ignore clicks that were actually drags/scrolls on long adhkar
     const down = pointerDownPosRef.current;
     pointerDownPosRef.current = null;
     if (down) {
@@ -428,17 +558,24 @@ export const AdhkarModal: React.FC<AdhkarModalProps> = ({
     }
   };
 
+  const handleSelectTone = (tone: AdhkarAlertTone) => {
+    setAlertTone(tone);
+    playTransitionAlert(tone, vibrateWithTone);
+  };
+
   const currentTasbih =
     TASBIH_PHRASES.find((p) => p.id === selectedTasbihId) || TASBIH_PHRASES[0];
 
   const handleTasbihTap = () => {
-    getAudioContext();
+    if (alertTone !== 'vibrate' && alertTone !== 'silent') {
+      getAudioContext();
+    }
     setTasbihTotal((t) => t + 1);
     setTasbihCount((prev) => {
       const next = prev + 1;
       if (tasbihTarget > 0 && next >= tasbihTarget) {
         setTasbihCycles((c) => c + 1);
-        playTransitionVibrationAlert();
+        playTransitionAlert(alertTone, vibrateWithTone);
         return 0;
       }
       return next;
@@ -451,6 +588,12 @@ export const AdhkarModal: React.FC<AdhkarModalProps> = ({
   const stopEventBubble = (e: React.SyntheticEvent) => {
     e.stopPropagation();
   };
+
+  const currentToneOption =
+    ALERT_TONE_OPTIONS.find((o) => o.id === alertTone) || ALERT_TONE_OPTIONS[0];
+
+  const AlertStatusIcon =
+    alertTone === 'silent' ? VolumeX : alertTone === 'vibrate' ? Vibrate : Volume2;
 
   const pageContent = (
     <div
@@ -471,60 +614,66 @@ export const AdhkarModal: React.FC<AdhkarModalProps> = ({
       onTouchEnd={stopEventBubble}
       onWheel={stopEventBubble}
     >
-      {/* Full-Width Pinned Top Header */}
+      {/* Full-Width Pinned Top Header with iOS Safe-Area Top Inset */}
       <header
-        className="shrink-0 w-full px-4 sm:px-6 md:px-8 pt-3.5 pb-2.5 space-y-2.5"
+        className="shrink-0 w-full pb-2.5 space-y-2.5"
         style={{
           backgroundColor: 'var(--bg-surface)',
           borderBottom: '1px solid var(--border-hairline)',
+          paddingTop: 'calc(env(safe-area-inset-top, 0px) + 12px)',
+          paddingLeft: 'calc(env(safe-area-inset-left, 0px) + 14px)',
+          paddingRight: 'calc(env(safe-area-inset-right, 0px) + 14px)',
         }}
       >
-        <div className="max-w-5xl mx-auto flex items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div
-              className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+        <div className="max-w-5xl mx-auto flex items-center justify-between gap-2 overflow-hidden">
+          {/* Prominent Always-Visible Return to Quran Button */}
+          <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="الخروج من الأذكار والعودة إلى القرآن"
+              className="tv-focusable inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold cursor-pointer shrink-0 shadow-xs"
               style={{
-                backgroundColor: 'var(--accent-soft)',
-                color: 'var(--accent)',
-                border: '1px solid var(--border-hairline)',
+                backgroundColor: 'var(--accent)',
+                color: 'var(--accent-fg)',
               }}
             >
-              <BookHeart className="w-5 h-5" />
-            </div>
-            <div className="min-w-0">
-              <h2 className="font-adhkar text-base sm:text-lg font-bold truncate">
-                أذكار المسلم · حصن المسلم
-              </h2>
-              <p className="text-[11px] truncate hidden sm:block" style={{ color: 'var(--text-secondary)' }}>
-                اضغط على الذكر للعد والانتقال التلقائي للذكر التالي
-              </p>
-            </div>
+              <ArrowRight className="w-4 h-4 shrink-0" />
+              <span>القرآن</span>
+            </button>
+
+            <h2 className="font-adhkar text-sm sm:text-lg font-bold truncate">
+              أذكار المسلم
+            </h2>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            {/* Tone & Vibration Picker Trigger */}
             <button
               type="button"
-              onClick={onToggleAutoAdhkar}
-              title="تفعيل أو إيقاف الأذكار التلقائية أثناء القراءة"
-              className="tv-focusable inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-[11px] font-semibold cursor-pointer"
+              onClick={() => setSoundSheetOpen((v) => !v)}
+              title={`تنبيه الانتقال: ${currentToneOption.label}`}
+              aria-label="نغمة التنبيه والاهتزاز"
+              className="tv-focusable inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-[11px] font-semibold cursor-pointer shrink-0"
               style={{
-                backgroundColor: autoAdhkarEnabled
+                backgroundColor: soundSheetOpen
                   ? 'var(--accent-soft)'
                   : 'var(--bg-elevated)',
-                color: autoAdhkarEnabled ? 'var(--accent)' : 'var(--text-secondary)',
-                border: autoAdhkarEnabled
+                color: soundSheetOpen ? 'var(--accent)' : 'var(--text-primary)',
+                border: soundSheetOpen
                   ? '1px solid var(--accent)'
                   : '1px solid var(--border-hairline)',
               }}
             >
-              <Bell className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">
-                تلقائي: {autoAdhkarEnabled ? 'مفعل' : 'متوقف'}
+              <AlertStatusIcon className="w-4 h-4 shrink-0" />
+              <span className="hidden md:inline truncate max-w-[140px]">
+                {currentToneOption.label}
               </span>
             </button>
 
+            {/* Font Size Stepper */}
             <div
-              className="inline-flex items-center rounded-xl overflow-hidden"
+              className="inline-flex items-center rounded-xl overflow-hidden shrink-0"
               style={{
                 backgroundColor: 'var(--bg-elevated)',
                 border: '1px solid var(--border-hairline)',
@@ -539,7 +688,7 @@ export const AdhkarModal: React.FC<AdhkarModalProps> = ({
               >
                 <Minus className="w-3.5 h-3.5" />
               </button>
-              <span className="px-1.5 text-xs tabular-nums font-semibold">
+              <span className="px-1 text-xs tabular-nums font-semibold">
                 {formatNum(dhikrFontSize)}
               </span>
               <button
@@ -552,22 +701,123 @@ export const AdhkarModal: React.FC<AdhkarModalProps> = ({
                 <Plus className="w-3.5 h-3.5" />
               </button>
             </div>
-
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="إغلاق الأذكار"
-              className="tv-focusable p-2 rounded-xl cursor-pointer"
-              style={{
-                backgroundColor: 'var(--bg-elevated)',
-                color: 'var(--text-secondary)',
-                border: '1px solid var(--border-hairline)',
-              }}
-            >
-              <X className="w-4 h-4" />
-            </button>
           </div>
         </div>
+
+        {/* Inline Tone & Adhkar Settings Drawer */}
+        {soundSheetOpen && (
+          <div
+            className="max-w-5xl mx-auto rounded-2xl p-3 space-y-2.5 shadow-sm"
+            style={{
+              backgroundColor: 'var(--bg-elevated)',
+              border: '1px solid var(--accent)',
+            }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Volume2 className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)' }} />
+                <span className="text-xs sm:text-sm font-bold">
+                  نغمة الانتقال للذكر التالي
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSoundSheetOpen(false)}
+                aria-label="إغلاق خيارات النغمة"
+                className="p-1.5 rounded-lg cursor-pointer"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
+              {ALERT_TONE_OPTIONS.map((opt) => {
+                const active = alertTone === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => handleSelectTone(opt.id)}
+                    className="tv-focusable flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-right cursor-pointer"
+                    style={{
+                      backgroundColor: active
+                        ? 'var(--accent-soft)'
+                        : 'var(--bg-surface)',
+                      color: 'var(--text-primary)',
+                      border: active
+                        ? '1.5px solid var(--accent)'
+                        : '1px solid var(--border-hairline)',
+                    }}
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold truncate">{opt.label}</p>
+                      <p
+                        className="text-[10px] truncate"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
+                        {opt.subtitle}
+                      </p>
+                    </div>
+                    {active && (
+                      <Check
+                        className="w-4 h-4 shrink-0"
+                        style={{ color: 'var(--accent)' }}
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div
+              className="flex flex-wrap items-center justify-between gap-2 pt-2"
+              style={{ borderTop: '1px solid var(--border-hairline)' }}
+            >
+              {alertTone !== 'vibrate' && alertTone !== 'silent' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !vibrateWithTone;
+                    setVibrateWithTone(next);
+                    if (next) triggerDeviceVibration(40);
+                  }}
+                  className="tv-focusable inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer"
+                  style={{
+                    backgroundColor: vibrateWithTone
+                      ? 'var(--accent-soft)'
+                      : 'var(--bg-surface)',
+                    color: vibrateWithTone ? 'var(--accent)' : 'var(--text-secondary)',
+                    border: vibrateWithTone
+                      ? '1px solid var(--accent)'
+                      : '1px solid var(--border-hairline)',
+                  }}
+                >
+                  <Vibrate className="w-3.5 h-3.5" />
+                  <span>اهتزاز خفيف مع النغمة: {vibrateWithTone ? 'مفعل' : 'متوقف'}</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={onToggleAutoAdhkar}
+                className="tv-focusable inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer"
+                style={{
+                  backgroundColor: autoAdhkarEnabled
+                    ? 'var(--accent-soft)'
+                    : 'var(--bg-surface)',
+                  color: autoAdhkarEnabled ? 'var(--accent)' : 'var(--text-secondary)',
+                  border: autoAdhkarEnabled
+                    ? '1px solid var(--accent)'
+                    : '1px solid var(--border-hairline)',
+                }}
+              >
+                <Bell className="w-3.5 h-3.5" />
+                <span>تذكير تلقائي أثناء القراءة: {autoAdhkarEnabled ? 'مفعل' : 'متوقف'}</span>
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Category Tabs Row */}
         <div className="max-w-5xl mx-auto flex items-center gap-1.5 overflow-x-auto pb-0.5">
@@ -630,7 +880,10 @@ export const AdhkarModal: React.FC<AdhkarModalProps> = ({
         <div
           ref={contentScrollRef}
           className="flex-1 min-h-0 overflow-y-auto overscroll-contain adhkar-scrollbar px-4 sm:px-8 py-6"
-          style={{ backgroundColor: 'var(--bg-canvas)' }}
+          style={{
+            backgroundColor: 'var(--bg-canvas)',
+            paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 24px)',
+          }}
         >
           <div className="max-w-2xl mx-auto w-full min-h-full flex flex-col items-center justify-center gap-6">
             <div className="flex flex-wrap justify-center gap-2">
@@ -786,10 +1039,12 @@ export const AdhkarModal: React.FC<AdhkarModalProps> = ({
             <>
               {/* Pinned Progress Strip */}
               <div
-                className="shrink-0 w-full px-4 sm:px-6 md:px-8 py-2.5"
+                className="shrink-0 w-full py-2.5"
                 style={{
                   backgroundColor: 'var(--bg-canvas)',
                   borderBottom: '1px solid var(--border-hairline)',
+                  paddingLeft: 'calc(env(safe-area-inset-left, 0px) + 14px)',
+                  paddingRight: 'calc(env(safe-area-inset-right, 0px) + 14px)',
                 }}
               >
                 <div className="max-w-4xl mx-auto space-y-1.5">
@@ -931,12 +1186,15 @@ export const AdhkarModal: React.FC<AdhkarModalProps> = ({
                 </div>
               </div>
 
-              {/* Pinned Bottom Counter & Navigation Bar */}
+              {/* Pinned Bottom Counter & Navigation Bar with iOS Safe-Area Bottom Inset */}
               <footer
-                className="shrink-0 w-full px-4 sm:px-6 md:px-8 pt-2.5 pb-4"
+                className="shrink-0 w-full pt-2.5"
                 style={{
                   backgroundColor: 'var(--bg-surface)',
                   borderTop: '1px solid var(--border-hairline)',
+                  paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 14px)',
+                  paddingLeft: 'calc(env(safe-area-inset-left, 0px) + 14px)',
+                  paddingRight: 'calc(env(safe-area-inset-right, 0px) + 14px)',
                 }}
               >
                 <div className="max-w-4xl mx-auto space-y-2.5">
