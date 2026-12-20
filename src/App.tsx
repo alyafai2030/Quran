@@ -289,6 +289,8 @@ export default function App() {
     moved: boolean;
   }>({ active: false, startY: 0, lastY: 0, moved: false });
   const suppressNextClickRef = useRef<boolean>(false);
+  const suppressClicksUntilRef = useRef<number>(0);
+  const autoScrollStartedAtRef = useRef<number>(0);
   const loadingStreamNextRef = useRef<boolean>(false);
   const loadingStreamPrevRef = useRef<boolean>(false);
   const prevPullCooldownRef = useRef<number>(0);
@@ -1451,7 +1453,29 @@ export default function App() {
     [handleSetColoredBookmark, bookmarkColor, bookmarkShape]
   );
 
+  const openCompactMenuAtPosition = useCallback((ayah: AyahItem, clientX = 0, clientY = 0) => {
+    setSelectedAyah(ayah);
+    const menuWidth = 316;
+    const menuHeight = 440;
+    const safeTop = 64;
+    const x = clientX > 0 ? clientX : window.innerWidth / 2;
+    const y = clientY > 0 ? clientY : window.innerHeight / 2;
+
+    const left = Math.max(
+      12,
+      Math.min(window.innerWidth - menuWidth - 12, x - menuWidth / 2)
+    );
+    const top =
+      y + menuHeight + 16 > window.innerHeight
+        ? Math.max(safeTop, window.innerHeight - menuHeight - 20)
+        : Math.max(safeTop, y + 10);
+
+    setAyahSaveMenu({ ayah, top, left });
+  }, []);
+
   const resumeAutoScrollFromTap = useCallback(() => {
+    suppressClicksUntilRef.current = Date.now() + 260;
+    autoScrollStartedAtRef.current = Date.now();
     autoScrollPausedByTapRef.current = false;
     setAutoScrollPausedByTap(false);
     setAyahSaveMenu(null);
@@ -1463,35 +1487,27 @@ export default function App() {
   // Open the compact Fasilah / quick actions sheet near click coordinates
   const openCompactMenuAt = useCallback(
     (ayah: AyahItem, clientX: number, clientY: number, autoSaveOnNumber = false) => {
-      if (autoScrollRef.current || suppressNextClickRef.current) return;
+      if (
+        autoScrollRef.current ||
+        suppressNextClickRef.current ||
+        Date.now() < suppressClicksUntilRef.current
+      ) {
+        return;
+      }
       if (autoScrollPausedByTapRef.current) {
         resumeAutoScrollFromTap();
         return;
       }
 
-      setSelectedAyah(ayah);
       if (autoSaveOnNumber && !bookmarkedByAyah.has(ayah.number)) {
         handleSetColoredBookmark(ayah, bookmarkColor, bookmarkShape, false);
       }
 
-      const menuWidth = 316;
-      const menuHeight = 440;
-      const x = clientX > 0 ? clientX : window.innerWidth / 2;
-      const y = clientY > 0 ? clientY : window.innerHeight / 2;
-
-      const left = Math.max(
-        12,
-        Math.min(window.innerWidth - menuWidth - 12, x - menuWidth / 2)
-      );
-      const top =
-        y + menuHeight + 16 > window.innerHeight
-          ? Math.max(12, window.innerHeight - menuHeight - 12)
-          : Math.max(12, y + 10);
-
-      setAyahSaveMenu({ ayah, top, left });
+      openCompactMenuAtPosition(ayah, clientX, clientY);
     },
     [
       resumeAutoScrollFromTap,
+      openCompactMenuAtPosition,
       bookmarkedByAyah,
       handleSetColoredBookmark,
       bookmarkColor,
@@ -2039,13 +2055,12 @@ export default function App() {
   useEffect(() => {
     if (!autoScroll) return;
 
+    autoScrollStartedAtRef.current = Date.now();
     setAyahSaveMenu(null);
     let stopped = false;
     let rafId = 0;
     let lastTime = performance.now();
     let fraction = 0;
-    let clickResetTimer = 0;
-    let activeClickBlocker: ((ev: MouseEvent) => void) | null = null;
 
     const tick = (now: number) => {
       if (stopped) return;
@@ -2088,43 +2103,23 @@ export default function App() {
 
     rafId = window.requestAnimationFrame(tick);
 
-    // First tap while auto-scrolling pauses it; next tap on the screen resumes auto-scrolling
-    const handleScreenTapStop = (e: PointerEvent) => {
-      const target = e.target as HTMLElement | null;
+    const stopFromUserTap = (clientY: number, target: HTMLElement | null) => {
+      if (stopped) return;
+      // Ignore the tail of the tap that just started/resumed auto-scroll
+      if (Date.now() - autoScrollStartedAtRef.current < 180) return;
       if (target?.closest('[data-autoscroll-control="true"], [role="dialog"]')) {
         return;
       }
+
       stopped = true;
       autoScrollRef.current = false;
       autoScrollPausedByTapRef.current = true;
       setAutoScrollPausedByTap(true);
-      e.preventDefault();
-      e.stopPropagation();
-
-      suppressNextClickRef.current = true;
-      if (activeClickBlocker) {
-        window.removeEventListener('click', activeClickBlocker, { capture: true });
-      }
-      activeClickBlocker = (clickEv: MouseEvent) => {
-        clickEv.preventDefault();
-        clickEv.stopPropagation();
-        suppressNextClickRef.current = false;
-        window.clearTimeout(clickResetTimer);
-        activeClickBlocker = null;
-      };
-      window.addEventListener('click', activeClickBlocker, { capture: true, once: true });
-      window.clearTimeout(clickResetTimer);
-      clickResetTimer = window.setTimeout(() => {
-        suppressNextClickRef.current = false;
-        if (activeClickBlocker) {
-          window.removeEventListener('click', activeClickBlocker, { capture: true });
-          activeClickBlocker = null;
-        }
-      }, 650);
+      suppressClicksUntilRef.current = Date.now() + 360;
 
       syncVisiblePageFromScroll();
 
-      const nearest = findNearestAyahForPoint(e.clientY, target);
+      const nearest = findNearestAyahForPoint(clientY, target);
       const anchorPageNum =
         Number(
           target
@@ -2134,14 +2129,6 @@ export default function App() {
         nearest?.page ||
         currentPageRef.current;
 
-      const anchorEl =
-        (nearest &&
-          document.querySelector<HTMLElement>(
-            `[data-mushaf-page="${anchorPageNum}"] [data-ayah-global="${nearest.number}"]`
-          )) ||
-        document.querySelector<HTMLElement>(`[data-mushaf-page="${anchorPageNum}"]`);
-      const prevTop = anchorEl ? anchorEl.getBoundingClientRect().top : null;
-
       setAutoScroll(false);
       if (anchorPageNum && anchorPageNum !== currentPageRef.current) {
         currentPageRef.current = anchorPageNum;
@@ -2150,29 +2137,39 @@ export default function App() {
       if (nearest) {
         setSelectedAyah(nearest);
       }
-      showToast('تم إيقاف التمرير التلقائي — اضغط مرة أخرى للاستئناف');
-
-      if (anchorEl && prevTop !== null) {
-        window.requestAnimationFrame(() => {
-          const nextTop = anchorEl.getBoundingClientRect().top;
-          const delta = nextTop - prevTop;
-          if (Math.abs(delta) > 2) {
-            window.scrollBy(0, delta);
-          }
-        });
-      }
+      showToast('تم إيقاف التمرير التلقائي');
     };
 
-    const timerId = window.setTimeout(() => {
-      window.addEventListener('pointerdown', handleScreenTapStop, { capture: true });
-    }, 100);
+    // Listen on both pointerdown and touchstart so iPhone Safari always stops immediately
+    const handlePointerStop = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-autoscroll-control="true"], [role="dialog"]')) {
+        return;
+      }
+      if (Date.now() - autoScrollStartedAtRef.current < 180) return;
+      stopFromUserTap(e.clientY, target);
+      if (e.cancelable) e.preventDefault();
+      e.stopPropagation();
+    };
+
+    const handleTouchStop = (e: TouchEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-autoscroll-control="true"], [role="dialog"]')) {
+        return;
+      }
+      if (Date.now() - autoScrollStartedAtRef.current < 180) return;
+      const touchY = e.touches[0]?.clientY ?? 0;
+      stopFromUserTap(touchY, target);
+    };
+
+    window.addEventListener('pointerdown', handlePointerStop, { capture: true });
+    window.addEventListener('touchstart', handleTouchStop, { capture: true, passive: true });
 
     return () => {
       stopped = true;
-      window.clearTimeout(timerId);
       window.cancelAnimationFrame(rafId);
-      window.removeEventListener('pointerdown', handleScreenTapStop, { capture: true });
-      // Keep clickResetTimer/activeClickBlocker alive briefly to swallow the paired click event
+      window.removeEventListener('pointerdown', handlePointerStop, { capture: true });
+      window.removeEventListener('touchstart', handleTouchStop, { capture: true });
     };
   }, [
     autoScroll,
@@ -2185,7 +2182,14 @@ export default function App() {
   // Tapping the screen resumes auto-scroll if paused by tap, otherwise opens the compact menu
   const handleScreenAreaClick = useCallback(
     (e: React.MouseEvent<HTMLElement>) => {
-      if (autoScroll || autoScrollRef.current || suppressNextClickRef.current) return;
+      if (
+        autoScroll ||
+        autoScrollRef.current ||
+        suppressNextClickRef.current ||
+        Date.now() < suppressClicksUntilRef.current
+      ) {
+        return;
+      }
       const target = e.target as HTMLElement | null;
       if (!target) return;
 
@@ -2546,9 +2550,16 @@ export default function App() {
   return (
     <NumeralProvider numeralStyle={numeralStyle}>
       <div className="min-h-screen flex flex-col select-none md:select-text" onClick={handleScreenAreaClick}>
-        {/* Subtle Corner Account / Cloud Sync Trigger (Always accessible on Phone & TV) */}
+        {/* Subtle Corner Account / Cloud Sync Trigger (Always below iOS safe area) */}
         {!autoScroll && (
-          <div className="fixed top-3 left-3 z-30 flex items-center gap-1.5" data-screen-ui="true">
+          <div
+            className="fixed z-30 flex items-center gap-1.5"
+            style={{
+              top: 'calc(env(safe-area-inset-top, 0px) + 12px)',
+              left: 'calc(env(safe-area-inset-left, 0px) + 12px)',
+            }}
+            data-screen-ui="true"
+          >
             <button
               type="button"
               data-screen-ui="true"
@@ -2579,39 +2590,65 @@ export default function App() {
               </span>
               <span className="sm:hidden">{authUser ? 'حسابي' : 'الحساب'}</span>
             </button>
+          </div>
+        )}
 
-            {autoScrollPausedByTap && (
-              <button
-                type="button"
-                data-screen-ui="true"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  autoScrollPausedByTapRef.current = false;
-                  setAutoScrollPausedByTap(false);
-                  const targetAyah =
-                    selectedAyah ||
-                    visibleAyahs.find((a) => a.page === currentPageRef.current) ||
-                    visibleAyahs[0];
-                  if (targetAyah) {
-                    setAyahSaveMenu({
-                      ayah: targetAyah,
-                      top: Math.max(12, Math.min(window.innerHeight - 452, 60)),
-                      left: Math.max(12, Math.min(window.innerWidth - 328, window.innerWidth / 2 - 158)),
-                    });
-                  }
-                }}
-                aria-label="إنهاء التمرير التلقائي وفتح القائمة"
-                className="tv-focusable inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-semibold shadow-sm backdrop-blur-md cursor-pointer transition-opacity opacity-90 hover:opacity-100"
-                style={{
-                  backgroundColor: 'var(--bg-surface)',
-                  color: 'var(--text-primary)',
-                  border: '1px solid var(--accent)',
-                }}
-              >
-                <Settings className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
-                <span>القائمة</span>
-              </button>
-            )}
+        {/* Compact Bottom Control Bar ONLY when Auto-Scroll is Paused by Tap */}
+        {!autoScroll && autoScrollPausedByTap && (
+          <div
+            dir="rtl"
+            data-screen-ui="true"
+            data-autoscroll-control="true"
+            className="fixed left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 px-3 py-2 rounded-2xl shadow-2xl backdrop-blur-md max-w-[94vw]"
+            style={{
+              bottom: 'calc(env(safe-area-inset-bottom, 0px) + 18px)',
+              backgroundColor: 'var(--bg-surface)',
+              border: '1.5px solid var(--accent)',
+            }}
+          >
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                resumeAutoScrollFromTap();
+              }}
+              className="tv-focusable inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer"
+              style={{
+                backgroundColor: 'var(--accent)',
+                color: 'var(--accent-fg)',
+              }}
+            >
+              <Play className="w-3.5 h-3.5 fill-current shrink-0" />
+              <span>استئناف التمرير</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                autoScrollPausedByTapRef.current = false;
+                setAutoScrollPausedByTap(false);
+                suppressClicksUntilRef.current = 0;
+                const targetAyah =
+                  selectedAyah ||
+                  visibleAyahs.find((a) => a.page === currentPageRef.current) ||
+                  visibleAyahs[0];
+                if (targetAyah) {
+                  openCompactMenuAtPosition(targetAyah, window.innerWidth / 2, window.innerHeight / 2);
+                } else {
+                  setAppearanceOpen(true);
+                }
+              }}
+              className="tv-focusable inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer"
+              style={{
+                backgroundColor: 'var(--bg-elevated)',
+                color: 'var(--text-primary)',
+                border: '1px solid var(--border-hairline)',
+              }}
+            >
+              <Settings className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
+              <span>القائمة والإعدادات</span>
+            </button>
           </div>
         )}
 
@@ -2843,10 +2880,12 @@ export default function App() {
               role="dialog"
               aria-label="خيارات الآية والفواصل"
               dir="rtl"
-              className="fixed z-50 w-[min(324px,calc(100vw-24px))] max-h-[calc(100vh-24px)] overflow-y-auto rounded-3xl p-3.5 shadow-2xl space-y-3"
+              className="fixed z-50 w-[min(324px,calc(100vw-24px))] overflow-y-auto rounded-3xl p-3.5 shadow-2xl space-y-3"
               style={{
-                top: `${ayahSaveMenu.top}px`,
+                top: `max(calc(env(safe-area-inset-top, 0px) + 12px), ${ayahSaveMenu.top}px)`,
                 left: `${ayahSaveMenu.left}px`,
+                maxHeight:
+                  'calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 24px)',
                 backgroundColor: 'var(--bg-surface)',
                 border: '1px solid var(--accent)',
                 color: 'var(--text-primary)',

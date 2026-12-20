@@ -198,13 +198,40 @@ function getAudioContext(): AudioContext | null {
   return sharedAudioCtx;
 }
 
+function isIOSDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return (
+    /iPhone|iPad|iPod/i.test(ua) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  );
+}
+
+// Hidden iOS 17.4+/18+ Taptic Engine switch-label trigger (must be invoked inside a user gesture)
+let iosHapticLabelEl: HTMLLabelElement | null = null;
+
+function setIOSHapticLabel(el: HTMLLabelElement | null): void {
+  iosHapticLabelEl = el;
+}
+
 function triggerDeviceVibration(pattern: number | number[]): void {
+  // 1. Standard Web Vibration API (Android phones/tablets)
+  let usedWebVibrate = false;
   try {
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-      navigator.vibrate(pattern);
+      usedWebVibrate = navigator.vibrate(pattern) !== false;
     }
   } catch {
     // ignore unsupported vibration API
+  }
+
+  // 2. iOS Safari 17.4+ / 18+ silent Taptic Engine haptic via <input type="checkbox" switch>
+  if (!usedWebVibrate && isIOSDevice() && iosHapticLabelEl) {
+    try {
+      iosHapticLabelEl.click();
+    } catch {
+      // ignore if browser blocks synthetic label click
+    }
   }
 }
 
@@ -231,17 +258,23 @@ function playBellPartial(
   osc.stop(startTime + duration + 0.02);
 }
 
-function playTransitionAlert(tone: AdhkarAlertTone, vibrateWithTone: boolean): void {
+function playTransitionAlert(
+  tone: AdhkarAlertTone,
+  vibrateWithTone: boolean,
+  skipVibration = false
+): void {
   if (tone === 'silent') return;
 
-  // Vibration-only mode: shake phone SILENTLY with zero sound
+  // Vibration-only mode: silent physical haptic only, zero sound
   if (tone === 'vibrate') {
-    triggerDeviceVibration([65, 45, 90]);
+    if (!skipVibration) {
+      triggerDeviceVibration([65, 45, 90]);
+    }
     return;
   }
 
   // Optional subtle haptic pulse paired with sound tones
-  if (vibrateWithTone) {
+  if (vibrateWithTone && !skipVibration) {
     triggerDeviceVibration(35);
   }
 
@@ -349,6 +382,20 @@ export const AdhkarModal: React.FC<AdhkarModalProps> = ({
   const autoAdvanceTimerRef = useRef<number | null>(null);
   const contentScrollRef = useRef<HTMLDivElement | null>(null);
   const pointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
+  const iosSwitchInputRef = useRef<HTMLInputElement | null>(null);
+  const iosSwitchLabelRef = useRef<HTMLLabelElement | null>(null);
+  const isIOS = useMemo(() => isIOSDevice(), []);
+
+  useEffect(() => {
+    const input = iosSwitchInputRef.current;
+    if (input) {
+      input.setAttribute('switch', '');
+    }
+    setIOSHapticLabel(iosSwitchLabelRef.current);
+    return () => {
+      setIOSHapticLabel(null);
+    };
+  }, [open]);
 
   useEffect(() => {
     writeJsonStorage(ADHKAR_STORAGE.favorites, favoriteIds);
@@ -490,15 +537,29 @@ export const AdhkarModal: React.FC<AdhkarModalProps> = ({
     setRemainingMap((prev) => ({ ...prev, [item.id]: next }));
 
     if (next === 0) {
+      // Trigger haptic synchronously inside the user tap gesture so iOS Taptic Engine can fire
+      if (alertTone === 'vibrate') {
+        triggerDeviceVibration([65, 45, 90]);
+      } else if (alertTone !== 'silent' && vibrateWithTone) {
+        triggerDeviceVibration(35);
+      }
+
       if (safeIndex + 1 < activeList.length) {
         if (autoAdvanceTimerRef.current) {
           window.clearTimeout(autoAdvanceTimerRef.current);
         }
         autoAdvanceTimerRef.current = window.setTimeout(() => {
-          advanceToNextDhikr();
+          setCurrentIndex((idx) => {
+            if (idx + 1 < activeList.length) {
+              playTransitionAlert(alertTone, vibrateWithTone, true);
+              return idx + 1;
+            }
+            return idx;
+          });
+          autoAdvanceTimerRef.current = null;
         }, 220);
       } else {
-        playTransitionAlert(alertTone, vibrateWithTone);
+        playTransitionAlert(alertTone, vibrateWithTone, true);
         onShowToast('تم إتمام أذكار هذا القسم بحمد الله');
       }
     }
@@ -614,6 +675,33 @@ export const AdhkarModal: React.FC<AdhkarModalProps> = ({
       onTouchEnd={stopEventBubble}
       onWheel={stopEventBubble}
     >
+      {/* Offscreen native iOS switch element for silent Taptic Engine haptic feedback */}
+      <label
+        ref={iosSwitchLabelRef}
+        htmlFor="adhkar-ios-haptic-switch"
+        aria-hidden="true"
+        style={{
+          position: 'fixed',
+          top: '-120px',
+          left: '-120px',
+          width: '1px',
+          height: '1px',
+          opacity: 0.001,
+          pointerEvents: 'none',
+          overflow: 'hidden',
+        }}
+      >
+        <input
+          ref={iosSwitchInputRef}
+          id="adhkar-ios-haptic-switch"
+          type="checkbox"
+          tabIndex={-1}
+          defaultChecked={false}
+          onChange={() => {}}
+          aria-hidden="true"
+        />
+      </label>
+
       {/* Full-Width Pinned Top Header with iOS Safe-Area Top Inset */}
       <header
         className="shrink-0 w-full pb-2.5 space-y-2.5"
@@ -769,6 +857,19 @@ export const AdhkarModal: React.FC<AdhkarModalProps> = ({
                 );
               })}
             </div>
+
+            {isIOS && alertTone === 'vibrate' && (
+              <p
+                className="text-[11px] leading-relaxed rounded-xl px-3 py-2"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  color: 'var(--text-secondary)',
+                  border: '1px solid var(--border-hairline)',
+                }}
+              >
+                ملاحظة للآيفون: متصفح Safari لا يسمح بالاهتزاز المتواصل للمواقع، لذلك يتم استخدام نبضة لمسية صامتة خفيفة (iOS 17.4+ فقط مع إيقاف الصامت إن لم تعمل). لوضوح التنبيه على الآيفون يُنصح باختيار «ملاحظة (افتراضي آيفون)».
+              </p>
+            )}
 
             <div
               className="flex flex-wrap items-center justify-between gap-2 pt-2"
