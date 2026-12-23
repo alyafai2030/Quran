@@ -342,13 +342,8 @@ export const OpeningMushafPage: React.FC<OpeningMushafPageProps> = ({
   const activeRules = isDarMarifah ? DAR_MARIFAH_RULES : TAJWEED_RULES;
 
   // Color tokens faithful to the illuminated Mushaf photography & regional Mushaf editions
-  const paperBg = isDarkTheme
-    ? 'var(--bg-elevated)'
-    : isKuwait
-    ? '#faf6e8'
-    : isBahrain
-    ? '#fbf3e8'
-    : '#f6f0e1';
+  const paperBg =
+    isDarkTheme || isKuwait || isBahrain ? 'var(--bg-elevated)' : '#f6f0e1';
   const navy = isKuwait
     ? isDarkTheme
       ? '#092e22'

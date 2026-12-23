@@ -421,19 +421,9 @@ export const MushafPageView: React.FC<MushafPageViewProps> = ({
       ? '#f87171'
       : '#8b1e2b'
     : undefined;
-  const editionTintBg = !isDarkTheme
-    ? isKuwait
-      ? '#eef6f1'
-      : isBahrain
-      ? '#faeff1'
-      : undefined
-    : undefined;
+  const editionTintBg: string | undefined = undefined;
   const editionPaperBg = !isDarkTheme
-    ? isKuwait
-      ? '#fcf9ee'
-      : isBahrain
-      ? '#fdf6eb'
-      : isDarMarifah
+    ? isDarMarifah
       ? '#fcf7e8'
       : undefined
     : undefined;

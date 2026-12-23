@@ -446,9 +446,10 @@ export const AppearanceModal: React.FC<AppearanceModalProps> = ({
 
           {/* Frame Styles */}
           <div className="space-y-1.5">
-            <p className="text-[11px] font-semibold flex items-center gap-1" style={{ color: 'var(--text-secondary)' }}>
+            <p className="text-[11px] font-semibold flex items-center gap-1 flex-wrap" style={{ color: 'var(--text-secondary)' }}>
               <Frame className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
               <span>البرواز حول الصفحات:</span>
+              <span className="text-[10px] font-normal opacity-75">(لهذا الجهاز فقط)</span>
             </p>
             <div className="grid grid-cols-2 gap-1.5">
               {FRAME_STYLE_OPTIONS.map((opt) => {

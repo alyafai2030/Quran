@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom';
 import {
   ArrowRight,
-  Bell,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -81,8 +80,6 @@ const ALERT_TONE_OPTIONS: AlertToneOption[] = [
 
 interface AdhkarModalProps {
   open: boolean;
-  autoAdhkarEnabled: boolean;
-  onToggleAutoAdhkar: () => void;
   onShowToast: (msg: string) => void;
   onClose: () => void;
 }
@@ -337,8 +334,6 @@ function playTransitionAlert(
 
 export const AdhkarModal: React.FC<AdhkarModalProps> = ({
   open,
-  autoAdhkarEnabled,
-  onToggleAutoAdhkar,
   onShowToast,
   onClose,
 }) => {
@@ -583,23 +578,21 @@ export const AdhkarModal: React.FC<AdhkarModalProps> = ({
     handleTapCurrentDhikr(item);
   };
 
-  const handleResetActiveList = () => {
+  const handleResetActiveList = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
     if (autoAdvanceTimerRef.current) {
       window.clearTimeout(autoAdvanceTimerRef.current);
       autoAdvanceTimerRef.current = null;
     }
-    setRemainingMap((prev) => {
-      const next = { ...prev };
-      for (const entry of activeList) {
-        next[entry.item.id] = entry.item.count;
-      }
-      return next;
-    });
-    setCurrentIndex(0);
+    if (!currentEntry) return;
+    setRemainingMap((prev) => ({
+      ...prev,
+      [currentEntry.item.id]: currentEntry.item.count,
+    }));
     if (contentScrollRef.current) {
       contentScrollRef.current.scrollTop = 0;
     }
-    onShowToast('تمت إعادة ضبط العدادات');
+    onShowToast('تمت إعادة عداد هذا الذكر');
   };
 
   const handleToggleFavorite = (id: string, e: React.MouseEvent) => {
@@ -899,23 +892,6 @@ export const AdhkarModal: React.FC<AdhkarModalProps> = ({
                 </button>
               )}
 
-              <button
-                type="button"
-                onClick={onToggleAutoAdhkar}
-                className="tv-focusable inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer"
-                style={{
-                  backgroundColor: autoAdhkarEnabled
-                    ? 'var(--accent-soft)'
-                    : 'var(--bg-surface)',
-                  color: autoAdhkarEnabled ? 'var(--accent)' : 'var(--text-secondary)',
-                  border: autoAdhkarEnabled
-                    ? '1px solid var(--accent)'
-                    : '1px solid var(--border-hairline)',
-                }}
-              >
-                <Bell className="w-3.5 h-3.5" />
-                <span>تذكير تلقائي أثناء القراءة: {autoAdhkarEnabled ? 'مفعل' : 'متوقف'}</span>
-              </button>
             </div>
           </div>
         )}
@@ -1188,6 +1164,7 @@ export const AdhkarModal: React.FC<AdhkarModalProps> = ({
                       <button
                         type="button"
                         onClick={handleResetActiveList}
+                        title="إعادة عداد هذا الذكر"
                         className="tv-focusable inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium cursor-pointer"
                         style={{
                           backgroundColor: 'var(--bg-surface)',

@@ -40,7 +40,6 @@ import {
   RECITER_OPTIONS,
   THEME_OPTIONS,
 } from './data/quranConfig';
-import { AUTO_ADHKAR_REMINDERS } from './data/adhkarData';
 import { NumeralProvider } from './context/NumeralContext';
 import {
   fetchAyahByRef,
@@ -274,13 +273,6 @@ export default function App() {
   const suppressCloudPushUntilRef = useRef<number>(0);
   const pendingBookmarksMergeRef = useRef<BookmarkItem[] | null>(null);
 
-  // Auto-Adhkar Floating Reminder State (inspired by RootDev Adhkar al-Muslim)
-  const [autoAdhkarEnabled, setAutoAdhkarEnabled] = useState<boolean>(() =>
-    readStorage<boolean>(STORAGE_KEYS.autoAdhkar, false)
-  );
-  const [floatingDhikr, setFloatingDhikr] = useState<string | null>(null);
-  const autoAdhkarIndexRef = useRef(0);
-
   // Drag-to-scroll & pull state refs
   const dragStateRef = useRef<{
     active: boolean;
@@ -403,32 +395,6 @@ export default function App() {
   useEffect(() => {
     writeStorage(STORAGE_KEYS.bookmarkStylesMap, bookmarkStylesMap);
   }, [bookmarkStylesMap]);
-
-  useEffect(() => {
-    writeStorage(STORAGE_KEYS.autoAdhkar, autoAdhkarEnabled);
-    if (!autoAdhkarEnabled) {
-      setFloatingDhikr(null);
-      return;
-    }
-
-    let hideTimer: number | null = null;
-    const triggerReminder = () => {
-      const idx = autoAdhkarIndexRef.current % AUTO_ADHKAR_REMINDERS.length;
-      autoAdhkarIndexRef.current += 1;
-      setFloatingDhikr(AUTO_ADHKAR_REMINDERS[idx]);
-      if (hideTimer) window.clearTimeout(hideTimer);
-      hideTimer = window.setTimeout(() => setFloatingDhikr(null), 7000);
-    };
-
-    const initialTimer = window.setTimeout(triggerReminder, 4000);
-    const intervalId = window.setInterval(triggerReminder, 90000);
-
-    return () => {
-      window.clearTimeout(initialTimer);
-      window.clearInterval(intervalId);
-      if (hideTimer) window.clearTimeout(hideTimer);
-    };
-  }, [autoAdhkarEnabled]);
 
   // Load 114 Surahs directory once
   useEffect(() => {
@@ -932,14 +898,14 @@ export default function App() {
               theme,
               mushafMode,
               numeralStyle,
-              frameStyle,
-              frameColor,
+              frameStyle: 'ornate',
+              frameColor: 'emerald',
               fontSize,
               spreadMode,
               scrollSpeed,
               reciterId,
               tafsirEdition,
-              autoAdhkarEnabled,
+              autoAdhkarEnabled: false,
             },
           },
           cloudDocExistsRef.current
@@ -962,14 +928,11 @@ export default function App() {
       theme,
       mushafMode,
       numeralStyle,
-      frameStyle,
-      frameColor,
       fontSize,
       spreadMode,
       scrollSpeed,
       reciterId,
       tafsirEdition,
-      autoAdhkarEnabled,
     ]
   );
 
@@ -1548,14 +1511,11 @@ export default function App() {
       t: ThemeId;
       mm: MushafMode;
       ns: NumeralStyle;
-      fs: FrameStyle;
-      fc: FrameColorId;
       fz: number;
       sm: SpreadMode;
       ss: ScrollSpeed;
       rId: string;
       te: string;
-      aa: boolean;
       dev: DeviceKind;
     }) =>
       JSON.stringify([
@@ -1566,14 +1526,11 @@ export default function App() {
         state.t,
         state.mm,
         state.ns,
-        state.fs,
-        state.fc,
         state.fz,
         state.sm,
         state.ss,
         state.rId,
         state.te,
-        state.aa,
         state.dev,
       ]),
     []
@@ -1711,14 +1668,12 @@ export default function App() {
           }
           setMushafMode(remote.preferences.mushafMode);
           setNumeralStyle(remote.preferences.numeralStyle);
-          setFrameStyle(remote.preferences.frameStyle);
-          setFrameColor(remote.preferences.frameColor);
+          // Frame style & color remain strictly local to each device
           setFontSize(remote.preferences.fontSize);
           setSpreadMode(remote.preferences.spreadMode);
           setScrollSpeed(remote.preferences.scrollSpeed);
           setReciterId(remote.preferences.reciterId);
           setTafsirEdition(remote.preferences.tafsirEdition);
-          setAutoAdhkarEnabled(remote.preferences.autoAdhkarEnabled);
 
           if (targetSp) {
             setStoppingPoint(targetSp);
@@ -1730,14 +1685,11 @@ export default function App() {
             t: remote.preferences.theme,
             mm: remote.preferences.mushafMode,
             ns: remote.preferences.numeralStyle,
-            fs: remote.preferences.frameStyle,
-            fc: remote.preferences.frameColor,
             fz: remote.preferences.fontSize,
             sm: remote.preferences.spreadMode,
             ss: remote.preferences.scrollSpeed,
             rId: remote.preferences.reciterId,
             te: remote.preferences.tafsirEdition,
-            aa: remote.preferences.autoAdhkarEnabled,
             dev: getSavedDeviceKind(),
           });
 
@@ -1759,9 +1711,33 @@ export default function App() {
           }
         } else if (isFromOtherDevice) {
           suppressCloudPushUntilRef.current = Date.now() + 2200;
+          if (THEME_OPTIONS.some((t) => t.id === remote.preferences.theme)) {
+            setTheme(remote.preferences.theme);
+          }
+          setMushafMode(remote.preferences.mushafMode);
+          setNumeralStyle(remote.preferences.numeralStyle);
+          // Frame style & color remain strictly local to each device
+          setFontSize(remote.preferences.fontSize);
+          setSpreadMode(remote.preferences.spreadMode);
+          setScrollSpeed(remote.preferences.scrollSpeed);
+          setReciterId(remote.preferences.reciterId);
+          setTafsirEdition(remote.preferences.tafsirEdition);
           if (targetSp) {
             setStoppingPoint(targetSp);
           }
+          lastCloudSignatureRef.current = buildSyncSignature({
+            page: currentPageRef.current,
+            sp: targetSp,
+            t: remote.preferences.theme,
+            mm: remote.preferences.mushafMode,
+            ns: remote.preferences.numeralStyle,
+            fz: remote.preferences.fontSize,
+            sm: remote.preferences.spreadMode,
+            ss: remote.preferences.scrollSpeed,
+            rId: remote.preferences.reciterId,
+            te: remote.preferences.tafsirEdition,
+            dev: getSavedDeviceKind(),
+          });
           if (targetPage >= 1 && targetPage <= 605 && targetPage !== currentPageRef.current) {
             setRemoteResumeBanner({
               page: targetPage,
@@ -1832,14 +1808,14 @@ export default function App() {
         theme,
         mushafMode,
         numeralStyle,
-        frameStyle,
-        frameColor,
+        frameStyle: 'ornate' as FrameStyle,
+        frameColor: 'emerald' as FrameColorId,
         fontSize,
         spreadMode,
         scrollSpeed,
         reciterId,
         tafsirEdition,
-        autoAdhkarEnabled,
+        autoAdhkarEnabled: false,
       },
     };
     void saveReadingSyncToCloud(authUser.uid, payload, false)
@@ -1860,14 +1836,11 @@ export default function App() {
     theme,
     mushafMode,
     numeralStyle,
-    frameStyle,
-    frameColor,
     fontSize,
     spreadMode,
     scrollSpeed,
     reciterId,
     tafsirEdition,
-    autoAdhkarEnabled,
   ]);
 
   useEffect(() => {
@@ -1896,14 +1869,11 @@ export default function App() {
       t: theme,
       mm: mushafMode,
       ns: numeralStyle,
-      fs: frameStyle,
-      fc: frameColor,
       fz: fontSize,
       sm: spreadMode,
       ss: scrollSpeed,
       rId: reciterId,
       te: tafsirEdition,
-      aa: autoAdhkarEnabled,
       dev: deviceKind,
     });
 
@@ -1928,14 +1898,14 @@ export default function App() {
             theme,
             mushafMode,
             numeralStyle,
-            frameStyle,
-            frameColor,
+            frameStyle: 'ornate',
+            frameColor: 'emerald',
             fontSize,
             spreadMode,
             scrollSpeed,
             reciterId,
             tafsirEdition,
-            autoAdhkarEnabled,
+            autoAdhkarEnabled: false,
           },
         },
         cloudDocExistsRef.current
@@ -1960,14 +1930,11 @@ export default function App() {
     theme,
     mushafMode,
     numeralStyle,
-    frameStyle,
-    frameColor,
     fontSize,
     spreadMode,
     scrollSpeed,
     reciterId,
     tafsirEdition,
-    autoAdhkarEnabled,
     deviceKind,
     buildSyncSignature,
   ]);
@@ -2000,14 +1967,14 @@ export default function App() {
           theme,
           mushafMode,
           numeralStyle,
-          frameStyle,
-          frameColor,
+          frameStyle: 'ornate',
+          frameColor: 'emerald',
           fontSize,
           spreadMode,
           scrollSpeed,
           reciterId,
           tafsirEdition,
-          autoAdhkarEnabled,
+          autoAdhkarEnabled: false,
         },
       },
       cloudDocExistsRef.current
@@ -2028,14 +1995,11 @@ export default function App() {
     theme,
     mushafMode,
     numeralStyle,
-    frameStyle,
-    frameColor,
     fontSize,
     spreadMode,
     scrollSpeed,
     reciterId,
     tafsirEdition,
-    autoAdhkarEnabled,
     showToast,
     formatNum,
   ]);
@@ -3245,36 +3209,6 @@ export default function App() {
           );
         })()}
 
-        {/* Auto-Adhkar Floating Reminder */}
-        {floatingDhikr && (
-          <div
-            data-screen-ui="true"
-            role="status"
-            aria-live="polite"
-            dir="rtl"
-            className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 max-w-md w-[92vw] rounded-2xl px-4 py-3 shadow-2xl flex items-center justify-between gap-3"
-            style={{
-              backgroundColor: 'var(--bg-surface)',
-              border: '1.5px solid var(--accent)',
-              color: 'var(--text-primary)',
-            }}
-          >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <BookHeart className="w-5 h-5 shrink-0" style={{ color: 'var(--accent)' }} />
-              <p className="font-adhkar text-base leading-relaxed">{floatingDhikr}</p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setFloatingDhikr(null)}
-              aria-label="إغلاق الذكر"
-              className="p-1 rounded-lg cursor-pointer shrink-0"
-              style={{ color: 'var(--text-secondary)' }}
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        )}
-
         {/* Feedback Toast */}
         {toast && (
           <div
@@ -3396,8 +3330,6 @@ export default function App() {
 
         <AdhkarModal
           open={adhkarOpen}
-          autoAdhkarEnabled={autoAdhkarEnabled}
-          onToggleAutoAdhkar={() => setAutoAdhkarEnabled((v) => !v)}
           onShowToast={showToast}
           onClose={() => setAdhkarOpen(false)}
         />
