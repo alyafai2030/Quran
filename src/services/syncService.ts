@@ -54,6 +54,17 @@ export interface CloudReadingState {
   preferences: CloudPreferences;
 }
 
+export interface CloudAdhkarState {
+  uid: string;
+  categoryId: string;
+  dhikrId: string;
+  currentIndex: number;
+  remainingCount: number;
+  lastDevice: DeviceKind;
+  sessionId: string;
+  clientUpdatedAt: number;
+}
+
 const DEVICE_STORAGE_KEY = 'alnoor_device_kind_v1';
 const SESSION_STORAGE_KEY = 'alnoor_sync_session_id_v1';
 
@@ -358,6 +369,95 @@ export function subscribeReadingSync(
           tafsirEdition: safeString(String(d.tafsirEdition || 'ar.muyassar'), 60, 'ar.muyassar'),
           autoAdhkarEnabled: Boolean(d.autoAdhkarEnabled),
         },
+      });
+    },
+    (error) => {
+      onError(error);
+      try {
+        handleFirestoreError(error, OperationType.GET, path);
+      } catch {
+        // Error already logged cleanly
+      }
+    }
+  );
+}
+
+export async function saveAdhkarSyncToCloud(
+  uid: string,
+  state: {
+    categoryId: string;
+    dhikrId: string;
+    currentIndex: number;
+    remainingCount: number;
+    lastDevice: DeviceKind;
+    sessionId: string;
+    clientUpdatedAt: number;
+  },
+  docAlreadyExists: boolean
+): Promise<void> {
+  const safeUid = sanitizeId(uid, 128);
+  const path = `users/${safeUid}/sync/adhkar`;
+  const ref = doc(db, 'users', safeUid, 'sync', 'adhkar');
+
+  const safeDevice: DeviceKind = VALID_DEVICES.includes(state.lastDevice)
+    ? state.lastDevice
+    : 'web';
+
+  const mutablePayload = {
+    categoryId: sanitizeId(state.categoryId, 40),
+    dhikrId: sanitizeId(state.dhikrId, 40),
+    currentIndex: clampInt(state.currentIndex, 0, 200, 0),
+    remainingCount: clampInt(state.remainingCount, 0, 1000, 1),
+    lastDevice: safeDevice,
+    sessionId: sanitizeId(state.sessionId, 64),
+    clientUpdatedAt: Math.max(0, Math.round(state.clientUpdatedAt || Date.now())),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    if (!docAlreadyExists) {
+      const existingSnap = await getDoc(ref);
+      if (!existingSnap.exists()) {
+        await setDoc(ref, {
+          uid: safeUid,
+          ...mutablePayload,
+          createdAt: serverTimestamp(),
+        });
+        return;
+      }
+    }
+    await updateDoc(ref, mutablePayload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export function subscribeAdhkarSync(
+  uid: string,
+  onState: (cloudState: CloudAdhkarState | null) => void,
+  onError: (err: unknown) => void
+): Unsubscribe {
+  const safeUid = sanitizeId(uid, 128);
+  const path = `users/${safeUid}/sync/adhkar`;
+  const ref = doc(db, 'users', safeUid, 'sync', 'adhkar');
+
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) {
+        onState(null);
+        return;
+      }
+      const d = snap.data();
+      onState({
+        uid: safeUid,
+        categoryId: sanitizeId(String(d.categoryId || 'morning'), 40),
+        dhikrId: sanitizeId(String(d.dhikrId || 'm-1'), 40),
+        currentIndex: clampInt(Number(d.currentIndex), 0, 200, 0),
+        remainingCount: clampInt(Number(d.remainingCount), 0, 1000, 1),
+        lastDevice: VALID_DEVICES.includes(d.lastDevice) ? (d.lastDevice as DeviceKind) : 'web',
+        sessionId: String(d.sessionId || ''),
+        clientUpdatedAt: Number(d.clientUpdatedAt) || 0,
       });
     },
     (error) => {

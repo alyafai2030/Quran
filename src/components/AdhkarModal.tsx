@@ -78,8 +78,18 @@ const ALERT_TONE_OPTIONS: AlertToneOption[] = [
   },
 ];
 
+export interface AdhkarProgressState {
+  categoryId: string;
+  dhikrId: string;
+  currentIndex: number;
+  remainingCount: number;
+  clientUpdatedAt: number;
+}
+
 interface AdhkarModalProps {
   open: boolean;
+  syncedProgress?: AdhkarProgressState | null;
+  onProgressChange?: (progress: AdhkarProgressState) => void;
   onShowToast: (msg: string) => void;
   onClose: () => void;
 }
@@ -90,6 +100,7 @@ const ADHKAR_STORAGE = {
   fontSize: 'alnoor_adhkar_font_size_v1',
   alertTone: 'alnoor_adhkar_alert_tone_v1',
   vibrateWithTone: 'alnoor_adhkar_vibrate_with_tone_v1',
+  progress: 'alnoor_adhkar_progress_v1',
 };
 
 function readJsonStorage<T>(key: string, fallback: T): T {
@@ -332,20 +343,58 @@ function playTransitionAlert(
   }
 }
 
+function resolveValidAdhkarProgress(raw: AdhkarProgressState | null | undefined) {
+  if (!raw) return null;
+  const cat = ADHKAR_CATEGORIES.find((c) => c.id === raw.categoryId);
+  if (!cat || cat.items.length === 0) return null;
+  let idx = Math.max(0, Math.min(cat.items.length - 1, Math.round(raw.currentIndex || 0)));
+  const foundIdx = cat.items.findIndex((i) => i.id === raw.dhikrId);
+  if (foundIdx >= 0) {
+    idx = foundIdx;
+  }
+  const item = cat.items[idx];
+  const remaining = Math.max(
+    0,
+    Math.min(item.count, Number.isFinite(raw.remainingCount) ? Math.round(raw.remainingCount) : item.count)
+  );
+  return {
+    categoryId: cat.id,
+    dhikrId: item.id,
+    currentIndex: idx,
+    remainingCount: remaining,
+    clientUpdatedAt: Number(raw.clientUpdatedAt) || 0,
+  };
+}
+
 export const AdhkarModal: React.FC<AdhkarModalProps> = ({
   open,
+  syncedProgress = null,
+  onProgressChange,
   onShowToast,
   onClose,
 }) => {
   const { formatNum } = useNumeralFormat();
 
+  const initialProgress = useMemo(() => {
+    const saved = readJsonStorage<AdhkarProgressState | null>(ADHKAR_STORAGE.progress, null);
+    return resolveValidAdhkarProgress(saved);
+  }, []);
+
   const [viewMode, setViewMode] = useState<ViewMode>('adhkar');
-  const [activeCategoryId, setActiveCategoryId] = useState<string>(ADHKAR_CATEGORIES[0].id);
-  const [currentIndex, setCurrentIndex] = useState<number>(0);
+  const [activeCategoryId, setActiveCategoryId] = useState<string>(
+    initialProgress?.categoryId || ADHKAR_CATEGORIES[0].id
+  );
+  const [currentIndex, setCurrentIndex] = useState<number>(
+    initialProgress?.currentIndex || 0
+  );
   const [soundSheetOpen, setSoundSheetOpen] = useState<boolean>(false);
 
   // Remaining count per dhikr id for current session
-  const [remainingMap, setRemainingMap] = useState<Record<string, number>>({});
+  const [remainingMap, setRemainingMap] = useState<Record<string, number>>(() =>
+    initialProgress
+      ? { [initialProgress.dhikrId]: initialProgress.remainingCount }
+      : {}
+  );
 
   // Favorites, font size & transition alert preferences persisted
   const [favoriteIds, setFavoriteIds] = useState<string[]>(() =>
@@ -379,6 +428,22 @@ export const AdhkarModal: React.FC<AdhkarModalProps> = ({
   const pointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
   const iosSwitchInputRef = useRef<HTMLInputElement | null>(null);
   const iosSwitchLabelRef = useRef<HTMLLabelElement | null>(null);
+  const lastAppliedSyncAtRef = useRef<number>(0);
+  const lastSavedProgressSigRef = useRef<string>(
+    initialProgress
+      ? JSON.stringify([
+          initialProgress.categoryId,
+          initialProgress.dhikrId,
+          initialProgress.currentIndex,
+          initialProgress.remainingCount,
+        ])
+      : JSON.stringify([
+          ADHKAR_CATEGORIES[0].id,
+          ADHKAR_CATEGORIES[0].items[0]?.id || '',
+          0,
+          ADHKAR_CATEGORIES[0].items[0]?.count || 1,
+        ])
+  );
   const isIOS = useMemo(() => isIOSDevice(), []);
 
   useEffect(() => {
@@ -391,6 +456,27 @@ export const AdhkarModal: React.FC<AdhkarModalProps> = ({
       setIOSHapticLabel(null);
     };
   }, [open]);
+
+  // Apply synced Adhkar reading position received from another device
+  useEffect(() => {
+    const resolved = resolveValidAdhkarProgress(syncedProgress);
+    if (!resolved) return;
+    if (resolved.clientUpdatedAt <= lastAppliedSyncAtRef.current) return;
+    lastAppliedSyncAtRef.current = resolved.clientUpdatedAt;
+    lastSavedProgressSigRef.current = JSON.stringify([
+      resolved.categoryId,
+      resolved.dhikrId,
+      resolved.currentIndex,
+      resolved.remainingCount,
+    ]);
+    writeJsonStorage(ADHKAR_STORAGE.progress, resolved);
+    setActiveCategoryId(resolved.categoryId);
+    setCurrentIndex(resolved.currentIndex);
+    setRemainingMap((prev) => ({
+      ...prev,
+      [resolved.dhikrId]: resolved.remainingCount,
+    }));
+  }, [syncedProgress]);
 
   useEffect(() => {
     writeJsonStorage(ADHKAR_STORAGE.favorites, favoriteIds);
@@ -484,6 +570,32 @@ export const AdhkarModal: React.FC<AdhkarModalProps> = ({
   const safeIndex =
     activeList.length === 0 ? 0 : Math.min(currentIndex, activeList.length - 1);
   const currentEntry = activeList[safeIndex] || null;
+
+  // Persist local Adhkar reading position and report changes for cloud sync
+  useEffect(() => {
+    if (viewMode !== 'adhkar' || !currentEntry) return;
+    const remaining =
+      remainingMap[currentEntry.item.id] !== undefined
+        ? remainingMap[currentEntry.item.id]
+        : currentEntry.item.count;
+    const sig = JSON.stringify([
+      activeCategoryId,
+      currentEntry.item.id,
+      safeIndex,
+      remaining,
+    ]);
+    if (sig === lastSavedProgressSigRef.current) return;
+    lastSavedProgressSigRef.current = sig;
+    const progress: AdhkarProgressState = {
+      categoryId: activeCategoryId,
+      dhikrId: currentEntry.item.id,
+      currentIndex: safeIndex,
+      remainingCount: remaining,
+      clientUpdatedAt: Date.now(),
+    };
+    writeJsonStorage(ADHKAR_STORAGE.progress, progress);
+    onProgressChange?.(progress);
+  }, [viewMode, activeCategoryId, currentEntry, safeIndex, remainingMap, onProgressChange]);
 
   const advanceToNextDhikr = useCallback(() => {
     if (autoAdvanceTimerRef.current) {

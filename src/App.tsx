@@ -52,7 +52,7 @@ import { NavigationDrawer } from './components/NavigationDrawer';
 import { AppearanceModal } from './components/AppearanceModal';
 import { SmartSearchModal } from './components/SmartSearchModal';
 import { BookmarksModal } from './components/BookmarksModal';
-import { AdhkarModal } from './components/AdhkarModal';
+import { AdhkarModal, type AdhkarProgressState } from './components/AdhkarModal';
 import { VoiceControlOverlay } from './components/VoiceControlOverlay';
 import { ScreenQuickOptions } from './components/ScreenQuickOptions';
 import { TVInstallModal } from './components/TVInstallModal';
@@ -74,9 +74,11 @@ import {
   getOrCreateSyncSessionId,
   getSavedDeviceKind,
   sanitizeId,
+  saveAdhkarSyncToCloud,
   saveBookmarkToCloud,
   saveReadingSyncToCloud,
   setSavedDeviceKind,
+  subscribeAdhkarSync,
   subscribeBookmarks,
   subscribeReadingSync,
   type CloudReadingState,
@@ -257,6 +259,8 @@ export default function App() {
   const [authRedirectError, setAuthRedirectError] = useState<string | null>(null);
   const [cloudState, setCloudState] = useState<CloudReadingState | null>(null);
   const [cloudSeedTick, setCloudSeedTick] = useState<number>(0);
+  const [adhkarSyncedProgress, setAdhkarSyncedProgress] =
+    useState<AdhkarProgressState | null>(null);
   const [remoteResumeBanner, setRemoteResumeBanner] = useState<{
     page: number;
     surahName?: string;
@@ -267,10 +271,14 @@ export default function App() {
 
   const sessionIdRef = useRef<string>(getOrCreateSyncSessionId());
   const cloudDocExistsRef = useRef<boolean>(false);
+  const adhkarDocExistsRef = useRef<boolean>(false);
   const hasAppliedInitialCloudSyncRef = useRef<string | null>(null);
+  const hasAppliedInitialAdhkarSyncRef = useRef<string | null>(null);
   const mergedBookmarksUidRef = useRef<string | null>(null);
   const lastCloudSignatureRef = useRef<string>('');
+  const lastAdhkarSignatureRef = useRef<string>('');
   const suppressCloudPushUntilRef = useRef<number>(0);
+  const adhkarPushTimerRef = useRef<number | null>(null);
   const pendingBookmarksMergeRef = useRef<BookmarkItem[] | null>(null);
 
   // Drag-to-scroll & pull state refs
@@ -895,16 +903,16 @@ export default function App() {
             clientUpdatedAt: Date.now(),
             stoppingPoint: point,
             preferences: {
-              theme,
-              mushafMode,
-              numeralStyle,
+              theme: 'parchment',
+              mushafMode: 'classic',
+              numeralStyle: 'arabic',
               frameStyle: 'ornate',
               frameColor: 'emerald',
-              fontSize,
-              spreadMode,
-              scrollSpeed,
-              reciterId,
-              tafsirEdition,
+              fontSize: 26,
+              spreadMode: 1,
+              scrollSpeed: 4,
+              reciterId: 'ar.alafasy',
+              tafsirEdition: 'ar.muyassar',
               autoAdhkarEnabled: false,
             },
           },
@@ -925,14 +933,6 @@ export default function App() {
       formatNum,
       authUser,
       accountProvisionedUid,
-      theme,
-      mushafMode,
-      numeralStyle,
-      fontSize,
-      spreadMode,
-      scrollSpeed,
-      reciterId,
-      tafsirEdition,
     ]
   );
 
@@ -1508,14 +1508,6 @@ export default function App() {
     (state: {
       page: number;
       sp: StoppingPoint | null;
-      t: ThemeId;
-      mm: MushafMode;
-      ns: NumeralStyle;
-      fz: number;
-      sm: SpreadMode;
-      ss: ScrollSpeed;
-      rId: string;
-      te: string;
       dev: DeviceKind;
     }) =>
       JSON.stringify([
@@ -1523,14 +1515,6 @@ export default function App() {
         state.sp?.globalAyahNumber ?? 0,
         state.sp?.page ?? 0,
         state.sp?.updatedAt ?? 0,
-        state.t,
-        state.mm,
-        state.ns,
-        state.fz,
-        state.sm,
-        state.ss,
-        state.rId,
-        state.te,
         state.dev,
       ]),
     []
@@ -1597,13 +1581,21 @@ export default function App() {
       if (!user) {
         setAccountProvisionedUid(null);
         setCloudState(null);
+        setAdhkarSyncedProgress(null);
         setRemoteResumeBanner(null);
         setSyncStatus('idle');
         setSyncError(null);
         cloudDocExistsRef.current = false;
+        adhkarDocExistsRef.current = false;
         hasAppliedInitialCloudSyncRef.current = null;
+        hasAppliedInitialAdhkarSyncRef.current = null;
         mergedBookmarksUidRef.current = null;
         lastCloudSignatureRef.current = '';
+        lastAdhkarSignatureRef.current = '';
+        if (adhkarPushTimerRef.current) {
+          window.clearTimeout(adhkarPushTimerRef.current);
+          adhkarPushTimerRef.current = null;
+        }
         return;
       }
 
@@ -1663,18 +1655,7 @@ export default function App() {
           hasAppliedInitialCloudSyncRef.current = uid;
           suppressCloudPushUntilRef.current = Date.now() + 2600;
 
-          if (THEME_OPTIONS.some((t) => t.id === remote.preferences.theme)) {
-            setTheme(remote.preferences.theme);
-          }
-          setMushafMode(remote.preferences.mushafMode);
-          setNumeralStyle(remote.preferences.numeralStyle);
-          // Frame style & color remain strictly local to each device
-          setFontSize(remote.preferences.fontSize);
-          setSpreadMode(remote.preferences.spreadMode);
-          setScrollSpeed(remote.preferences.scrollSpeed);
-          setReciterId(remote.preferences.reciterId);
-          setTafsirEdition(remote.preferences.tafsirEdition);
-
+          // All device/reader preferences remain strictly local per device
           if (targetSp) {
             setStoppingPoint(targetSp);
           }
@@ -1682,14 +1663,6 @@ export default function App() {
           lastCloudSignatureRef.current = buildSyncSignature({
             page: targetPage,
             sp: targetSp,
-            t: remote.preferences.theme,
-            mm: remote.preferences.mushafMode,
-            ns: remote.preferences.numeralStyle,
-            fz: remote.preferences.fontSize,
-            sm: remote.preferences.spreadMode,
-            ss: remote.preferences.scrollSpeed,
-            rId: remote.preferences.reciterId,
-            te: remote.preferences.tafsirEdition,
             dev: getSavedDeviceKind(),
           });
 
@@ -1711,31 +1684,13 @@ export default function App() {
           }
         } else if (isFromOtherDevice) {
           suppressCloudPushUntilRef.current = Date.now() + 2200;
-          if (THEME_OPTIONS.some((t) => t.id === remote.preferences.theme)) {
-            setTheme(remote.preferences.theme);
-          }
-          setMushafMode(remote.preferences.mushafMode);
-          setNumeralStyle(remote.preferences.numeralStyle);
-          // Frame style & color remain strictly local to each device
-          setFontSize(remote.preferences.fontSize);
-          setSpreadMode(remote.preferences.spreadMode);
-          setScrollSpeed(remote.preferences.scrollSpeed);
-          setReciterId(remote.preferences.reciterId);
-          setTafsirEdition(remote.preferences.tafsirEdition);
+          // All device/reader preferences remain strictly local per device
           if (targetSp) {
             setStoppingPoint(targetSp);
           }
           lastCloudSignatureRef.current = buildSyncSignature({
             page: currentPageRef.current,
             sp: targetSp,
-            t: remote.preferences.theme,
-            mm: remote.preferences.mushafMode,
-            ns: remote.preferences.numeralStyle,
-            fz: remote.preferences.fontSize,
-            sm: remote.preferences.spreadMode,
-            ss: remote.preferences.scrollSpeed,
-            rId: remote.preferences.reciterId,
-            te: remote.preferences.tafsirEdition,
             dev: getSavedDeviceKind(),
           });
           if (targetPage >= 1 && targetPage <= 605 && targetPage !== currentPageRef.current) {
@@ -1750,6 +1705,41 @@ export default function App() {
               `تم الحفظ على ${getDeviceLabelAr(remote.lastDevice)} · صفحة ${formatNum(targetPage)}`
             );
           }
+        }
+      },
+      () => {
+        setSyncStatus('error');
+      }
+    );
+
+    const unsubAdhkar = subscribeAdhkarSync(
+      uid,
+      (remote) => {
+        if (!remote) {
+          adhkarDocExistsRef.current = false;
+          hasAppliedInitialAdhkarSyncRef.current = uid;
+          return;
+        }
+        adhkarDocExistsRef.current = true;
+        const isInitialForUser = hasAppliedInitialAdhkarSyncRef.current !== uid;
+        const isFromOtherDevice =
+          Boolean(remote.sessionId) && remote.sessionId !== sessionIdRef.current;
+
+        if (isInitialForUser || isFromOtherDevice) {
+          hasAppliedInitialAdhkarSyncRef.current = uid;
+          lastAdhkarSignatureRef.current = JSON.stringify([
+            remote.categoryId,
+            remote.dhikrId,
+            remote.currentIndex,
+            remote.remainingCount,
+          ]);
+          setAdhkarSyncedProgress({
+            categoryId: remote.categoryId,
+            dhikrId: remote.dhikrId,
+            currentIndex: remote.currentIndex,
+            remainingCount: remote.remainingCount,
+            clientUpdatedAt: remote.clientUpdatedAt || Date.now(),
+          });
         }
       },
       () => {
@@ -1781,6 +1771,7 @@ export default function App() {
 
     return () => {
       unsubReading();
+      unsubAdhkar();
       unsubBookmarks();
     };
   }, [
@@ -1805,16 +1796,16 @@ export default function App() {
       clientUpdatedAt: Date.now(),
       stoppingPoint,
       preferences: {
-        theme,
-        mushafMode,
-        numeralStyle,
+        theme: 'parchment' as ThemeId,
+        mushafMode: 'classic' as MushafMode,
+        numeralStyle: 'arabic' as NumeralStyle,
         frameStyle: 'ornate' as FrameStyle,
         frameColor: 'emerald' as FrameColorId,
-        fontSize,
-        spreadMode,
-        scrollSpeed,
-        reciterId,
-        tafsirEdition,
+        fontSize: 26,
+        spreadMode: 1 as SpreadMode,
+        scrollSpeed: 4 as ScrollSpeed,
+        reciterId: 'ar.alafasy',
+        tafsirEdition: 'ar.muyassar',
         autoAdhkarEnabled: false,
       },
     };
@@ -1833,14 +1824,6 @@ export default function App() {
     accountProvisionedUid,
     deviceKind,
     stoppingPoint,
-    theme,
-    mushafMode,
-    numeralStyle,
-    fontSize,
-    spreadMode,
-    scrollSpeed,
-    reciterId,
-    tafsirEdition,
   ]);
 
   useEffect(() => {
@@ -1858,7 +1841,7 @@ export default function App() {
     ).catch(() => {});
   }, [authReady, authUser, accountProvisionedUid, bookmarks]);
 
-  // Debounced automatic cloud sync when reading page or preferences change
+  // Debounced automatic cloud sync for Quran reading page & stopping point only
   useEffect(() => {
     if (!authReady || !authUser || accountProvisionedUid !== authUser.uid) return;
     if (hasAppliedInitialCloudSyncRef.current !== authUser.uid) return;
@@ -1866,14 +1849,6 @@ export default function App() {
     const sig = buildSyncSignature({
       page: currentPage,
       sp: stoppingPoint,
-      t: theme,
-      mm: mushafMode,
-      ns: numeralStyle,
-      fz: fontSize,
-      sm: spreadMode,
-      ss: scrollSpeed,
-      rId: reciterId,
-      te: tafsirEdition,
       dev: deviceKind,
     });
 
@@ -1895,16 +1870,16 @@ export default function App() {
           clientUpdatedAt: Date.now(),
           stoppingPoint,
           preferences: {
-            theme,
-            mushafMode,
-            numeralStyle,
+            theme: 'parchment',
+            mushafMode: 'classic',
+            numeralStyle: 'arabic',
             frameStyle: 'ornate',
             frameColor: 'emerald',
-            fontSize,
-            spreadMode,
-            scrollSpeed,
-            reciterId,
-            tafsirEdition,
+            fontSize: 26,
+            spreadMode: 1,
+            scrollSpeed: 4,
+            reciterId: 'ar.alafasy',
+            tafsirEdition: 'ar.muyassar',
             autoAdhkarEnabled: false,
           },
         },
@@ -1927,17 +1902,55 @@ export default function App() {
     accountProvisionedUid,
     currentPage,
     stoppingPoint,
-    theme,
-    mushafMode,
-    numeralStyle,
-    fontSize,
-    spreadMode,
-    scrollSpeed,
-    reciterId,
-    tafsirEdition,
     deviceKind,
     buildSyncSignature,
   ]);
+
+  const handleAdhkarProgressChange = useCallback(
+    (progress: AdhkarProgressState) => {
+      if (!authReady || !authUser || accountProvisionedUid !== authUser.uid) return;
+      const sig = JSON.stringify([
+        progress.categoryId,
+        progress.dhikrId,
+        progress.currentIndex,
+        progress.remainingCount,
+      ]);
+      if (sig === lastAdhkarSignatureRef.current) return;
+      if (adhkarPushTimerRef.current) {
+        window.clearTimeout(adhkarPushTimerRef.current);
+      }
+      adhkarPushTimerRef.current = window.setTimeout(() => {
+        adhkarPushTimerRef.current = null;
+        void saveAdhkarSyncToCloud(
+          authUser.uid,
+          {
+            categoryId: progress.categoryId,
+            dhikrId: progress.dhikrId,
+            currentIndex: progress.currentIndex,
+            remainingCount: progress.remainingCount,
+            lastDevice: deviceKind,
+            sessionId: sessionIdRef.current,
+            clientUpdatedAt: progress.clientUpdatedAt || Date.now(),
+          },
+          adhkarDocExistsRef.current
+        )
+          .then(() => {
+            adhkarDocExistsRef.current = true;
+            lastAdhkarSignatureRef.current = sig;
+          })
+          .catch(() => {});
+      }, 1200);
+    },
+    [authReady, authUser, accountProvisionedUid, deviceKind]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (adhkarPushTimerRef.current) {
+        window.clearTimeout(adhkarPushTimerRef.current);
+      }
+    };
+  }, []);
 
   const handleSaveCurrentCloudPosition = useCallback(async () => {
     if (!authUser) return;
@@ -1964,16 +1977,16 @@ export default function App() {
         clientUpdatedAt: Date.now(),
         stoppingPoint,
         preferences: {
-          theme,
-          mushafMode,
-          numeralStyle,
+          theme: 'parchment',
+          mushafMode: 'classic',
+          numeralStyle: 'arabic',
           frameStyle: 'ornate',
           frameColor: 'emerald',
-          fontSize,
-          spreadMode,
-          scrollSpeed,
-          reciterId,
-          tafsirEdition,
+          fontSize: 26,
+          spreadMode: 1,
+          scrollSpeed: 4,
+          reciterId: 'ar.alafasy',
+          tafsirEdition: 'ar.muyassar',
           autoAdhkarEnabled: false,
         },
       },
@@ -1992,14 +2005,6 @@ export default function App() {
     saveStoppingPoint,
     deviceKind,
     stoppingPoint,
-    theme,
-    mushafMode,
-    numeralStyle,
-    fontSize,
-    spreadMode,
-    scrollSpeed,
-    reciterId,
-    tafsirEdition,
     showToast,
     formatNum,
   ]);
@@ -3330,6 +3335,8 @@ export default function App() {
 
         <AdhkarModal
           open={adhkarOpen}
+          syncedProgress={adhkarSyncedProgress}
+          onProgressChange={handleAdhkarProgressChange}
           onShowToast={showToast}
           onClose={() => setAdhkarOpen(false)}
         />

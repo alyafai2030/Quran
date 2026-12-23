@@ -76,7 +76,7 @@
     },
     "ReadingSyncState": {
       "title": "ReadingSyncState",
-      "description": "Cross-device synced Quran reading progress, stopping point, and reader preferences.",
+      "description": "Cross-device synced Quran reading progress and stopping point (reader preferences remain local to each device).",
       "type": "object",
       "properties": {
         "uid": {
@@ -316,6 +316,81 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "AdhkarSyncState": {
+      "title": "AdhkarSyncState",
+      "description": "Cross-device synced Adhkar reading position (category, index, and remaining counter for the active dhikr).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the subscriber.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "categoryId": {
+          "type": "string",
+          "description": "Active Adhkar category identifier.",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dhikrId": {
+          "type": "string",
+          "description": "Active dhikr item identifier.",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "currentIndex": {
+          "type": "integer",
+          "description": "Zero-based index of the last read dhikr within the category (0 to 200)."
+        },
+        "remainingCount": {
+          "type": "integer",
+          "description": "Remaining repetition count for the active dhikr (0 to 1000)."
+        },
+        "lastDevice": {
+          "type": "string",
+          "description": "Device type that saved this Adhkar position.",
+          "enum": ["tv", "phone", "tablet", "web"],
+          "maxLength": 20
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "Client session identifier to distinguish local vs remote device updates.",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "clientUpdatedAt": {
+          "type": "integer",
+          "description": "Client epoch milliseconds when Adhkar progress changed."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when Adhkar sync doc was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when Adhkar sync doc was last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "categoryId",
+        "dhikrId",
+        "currentIndex",
+        "remainingCount",
+        "lastDevice",
+        "sessionId",
+        "clientUpdatedAt",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -329,7 +404,7 @@
     },
     "/users/{userId}/sync/{docId}": {
       "schema": { "$ref": "#/entities/ReadingSyncState" },
-      "description": "Synced reading position (`reading`), stopping point, and reader preferences."
+      "description": "Synced reading position (`reading`) and Adhkar stopping position (`adhkar`)."
     },
     "/users/{userId}/bookmarks/{bookmarkId}": {
       "schema": { "$ref": "#/entities/BookmarkRecord" },

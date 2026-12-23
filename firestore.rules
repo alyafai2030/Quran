@@ -202,6 +202,60 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidAdhkarSyncState(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'categoryId',
+          'dhikrId',
+          'currentIndex',
+          'remainingCount',
+          'lastDevice',
+          'sessionId',
+          'clientUpdatedAt',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'categoryId',
+          'dhikrId',
+          'currentIndex',
+          'remainingCount',
+          'lastDevice',
+          'sessionId',
+          'clientUpdatedAt',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.uid is string &&
+        isValidId(data.uid) &&
+        data.uid == userId &&
+        data.uid == request.auth.uid &&
+        data.categoryId is string &&
+        data.categoryId.size() >= 1 &&
+        data.categoryId.size() <= 40 &&
+        data.categoryId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.dhikrId is string &&
+        data.dhikrId.size() >= 1 &&
+        data.dhikrId.size() <= 40 &&
+        data.dhikrId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.currentIndex is int &&
+        data.currentIndex >= 0 &&
+        data.currentIndex <= 200 &&
+        data.remainingCount is int &&
+        data.remainingCount >= 0 &&
+        data.remainingCount <= 1000 &&
+        isValidDevice(data.lastDevice) &&
+        data.sessionId is string &&
+        data.sessionId.size() >= 4 &&
+        data.sessionId.size() <= 64 &&
+        data.sessionId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.clientUpdatedAt is int &&
+        data.clientUpdatedAt >= 0 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidBookmark(data, userId, bookmarkId) {
       return data.keys().hasAll([
           'uid',
@@ -305,89 +359,109 @@ service cloud.firestore {
         allow delete: if false;
       }
 
-      // Cross-device reading progress & preferences (/users/{userId}/sync/reading)
+      // Cross-device reading progress (/users/{userId}/sync/reading) and Adhkar progress (/users/{userId}/sync/adhkar)
       match /sync/{docId} {
-        allow get: if isOwner(userId) && isValidId(userId) && isValidId(docId) && docId == 'reading' && userDocExists(userId);
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(docId) && (docId == 'reading' || docId == 'adhkar') && userDocExists(userId);
         allow list: if false;
         allow create: if isOwner(userId) &&
           isValidId(userId) &&
           isValidId(docId) &&
-          docId == 'reading' &&
-          isValidReadingSyncState(incoming(), userId) &&
+          userDocExists(userId) &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
-          userDocExists(userId);
+          (
+            (docId == 'reading' && isValidReadingSyncState(incoming(), userId)) ||
+            (docId == 'adhkar' && isValidAdhkarSyncState(incoming(), userId))
+          );
         allow update: if isOwner(userId) &&
           isValidId(userId) &&
           isValidId(docId) &&
-          docId == 'reading' &&
-          isValidReadingSyncState(incoming(), userId) &&
           incoming().uid == existing().uid &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
+          userDocExists(userId) &&
           (
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'currentPage',
-              'lastDevice',
-              'sessionId',
-              'clientUpdatedAt',
-              'hasStoppingPoint',
-              'stoppingSurahNumber',
-              'stoppingSurahName',
-              'stoppingAyahNumber',
-              'stoppingGlobalAyah',
-              'stoppingPage',
-              'stoppingPreview',
-              'stoppingDevice',
-              'stoppingUpdatedAt',
-              'updatedAt'
-            ]) ||
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'theme',
-              'mushafMode',
-              'numeralStyle',
-              'frameStyle',
-              'frameColor',
-              'fontSize',
-              'spreadMode',
-              'scrollSpeed',
-              'reciterId',
-              'tafsirEdition',
-              'autoAdhkarEnabled',
-              'sessionId',
-              'clientUpdatedAt',
-              'lastDevice',
-              'updatedAt'
-            ]) ||
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'currentPage',
-              'lastDevice',
-              'sessionId',
-              'clientUpdatedAt',
-              'hasStoppingPoint',
-              'stoppingSurahNumber',
-              'stoppingSurahName',
-              'stoppingAyahNumber',
-              'stoppingGlobalAyah',
-              'stoppingPage',
-              'stoppingPreview',
-              'stoppingDevice',
-              'stoppingUpdatedAt',
-              'theme',
-              'mushafMode',
-              'numeralStyle',
-              'frameStyle',
-              'frameColor',
-              'fontSize',
-              'spreadMode',
-              'scrollSpeed',
-              'reciterId',
-              'tafsirEdition',
-              'autoAdhkarEnabled',
-              'updatedAt'
-            ])
-          ) &&
-          userDocExists(userId);
+            (
+              docId == 'reading' &&
+              isValidReadingSyncState(incoming(), userId) &&
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'currentPage',
+                  'lastDevice',
+                  'sessionId',
+                  'clientUpdatedAt',
+                  'hasStoppingPoint',
+                  'stoppingSurahNumber',
+                  'stoppingSurahName',
+                  'stoppingAyahNumber',
+                  'stoppingGlobalAyah',
+                  'stoppingPage',
+                  'stoppingPreview',
+                  'stoppingDevice',
+                  'stoppingUpdatedAt',
+                  'updatedAt'
+                ]) ||
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'theme',
+                  'mushafMode',
+                  'numeralStyle',
+                  'frameStyle',
+                  'frameColor',
+                  'fontSize',
+                  'spreadMode',
+                  'scrollSpeed',
+                  'reciterId',
+                  'tafsirEdition',
+                  'autoAdhkarEnabled',
+                  'sessionId',
+                  'clientUpdatedAt',
+                  'lastDevice',
+                  'updatedAt'
+                ]) ||
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'currentPage',
+                  'lastDevice',
+                  'sessionId',
+                  'clientUpdatedAt',
+                  'hasStoppingPoint',
+                  'stoppingSurahNumber',
+                  'stoppingSurahName',
+                  'stoppingAyahNumber',
+                  'stoppingGlobalAyah',
+                  'stoppingPage',
+                  'stoppingPreview',
+                  'stoppingDevice',
+                  'stoppingUpdatedAt',
+                  'theme',
+                  'mushafMode',
+                  'numeralStyle',
+                  'frameStyle',
+                  'frameColor',
+                  'fontSize',
+                  'spreadMode',
+                  'scrollSpeed',
+                  'reciterId',
+                  'tafsirEdition',
+                  'autoAdhkarEnabled',
+                  'updatedAt'
+                ])
+              )
+            ) ||
+            (
+              docId == 'adhkar' &&
+              isValidAdhkarSyncState(incoming(), userId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'categoryId',
+                'dhikrId',
+                'currentIndex',
+                'remainingCount',
+                'lastDevice',
+                'sessionId',
+                'clientUpdatedAt',
+                'updatedAt'
+              ])
+            )
+          );
         allow delete: if false;
       }
 
